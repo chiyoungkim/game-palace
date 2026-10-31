@@ -9,7 +9,7 @@ import { adminEmailsFromEnv, effectiveAccount, type Role } from "./roles";
 export interface SessionUser {
   id: number;
   name: string;
-  email: string;
+  email: string | null;
   role: Role;
   avatarUrl: string | null;
 }

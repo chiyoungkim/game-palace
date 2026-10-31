@@ -21,7 +21,7 @@ const stayForm = z.object({
   visibility: z.enum(["public", "private"]),
   bringingDog: checkbox,
   dogCount: reqInt("Dog count", 0).default(0),
-  eventId: idField,
+  eventId: z.string().optional().transform((v) => v ?? ""),
   pickupNeeded: checkbox,
   pickupDetails: optStr,
   earlyCheckin: checkbox,
@@ -36,6 +36,15 @@ function refresh() {
   revalidatePath("/", "layout");
 }
 
+/** "12" for a one-off event, "12@2026-11-06T00:00:00.000Z" for one occurrence of a series. */
+function parseLinkedEvent(v: string): { eventId: number | null; occurrenceStart: Date | null } {
+  const [idPart, startPart] = v.split("@");
+  const eventId = Number(idPart);
+  if (!Number.isInteger(eventId) || eventId <= 0) return { eventId: null, occurrenceStart: null };
+  const occ = startPart ? new Date(startPart) : null;
+  return { eventId, occurrenceStart: occ && !Number.isNaN(occ.getTime()) ? occ : null };
+}
+
 export async function saveStay(_prev: ActionState, fd: FormData): Promise<ActionState> {
   await requireAdmin();
   const parsed = parseForm(stayForm, fd);
@@ -48,6 +57,7 @@ export async function saveStay(_prev: ActionState, fd: FormData): Promise<Action
   if (departAt <= arriveAt) return { error: "Departure must be after arrival." };
   if (d.partnerGuestId && d.partnerGuestId === d.guestId) return { error: "Partner must be a different person." };
 
+  const linkedEvent = parseLinkedEvent(d.eventId);
   const values = {
     guestId: d.guestId as number,
     partnerGuestId: d.partnerGuestId,
@@ -57,7 +67,8 @@ export async function saveStay(_prev: ActionState, fd: FormData): Promise<Action
     visibility: d.visibility,
     bringingDog: d.bringingDog,
     dogCount: d.bringingDog ? Math.max(d.dogCount, 1) : 0,
-    eventId: d.eventId,
+    eventId: linkedEvent.eventId,
+    eventOccurrenceStart: linkedEvent.occurrenceStart,
     pickupNeeded: d.pickupNeeded,
     pickupDetails: d.pickupDetails,
     earlyCheckin: d.earlyCheckin,

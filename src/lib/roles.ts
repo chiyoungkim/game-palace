@@ -2,7 +2,7 @@ export type Role = "admin" | "visitor";
 
 export interface AccountLike {
   id: number;
-  email: string;
+  email: string | null;
   role: Role;
   disabled: boolean;
 }
@@ -16,7 +16,8 @@ export function parseAdminEmails(raw: string | undefined | null): string[] {
 
 export const adminEmailsFromEnv = () => parseAdminEmails(process.env.ADMIN_EMAILS);
 
-export function isAdminEmail(email: string, adminEmails: string[]): boolean {
+export function isAdminEmail(email: string | null | undefined, adminEmails: string[]): boolean {
+  if (!email) return false;
   return adminEmails.includes(email.trim().toLowerCase());
 }
 

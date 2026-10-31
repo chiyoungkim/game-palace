@@ -11,7 +11,8 @@ import { checkbox, idField, optStr, parseForm, reqStr, requireAdmin, reqInt, typ
 const personForm = z.object({
   id: idField,
   name: reqStr("Name"),
-  email: reqStr("Email").pipe(z.email("Enter a valid email address")),
+  // Optional: without an email a person simply cannot sign in.
+  email: z.preprocess((v) => (typeof v === "string" && v.trim() !== "" ? v.trim().toLowerCase() : null), z.email("Enter a valid email address").nullable()),
   role: z.enum(["admin", "visitor"]).default("visitor"),
   phone: optStr,
   partnerUserId: idField,
@@ -27,10 +28,13 @@ export async function savePerson(_prev: ActionState, fd: FormData): Promise<Acti
   const parsed = parseForm(personForm, fd);
   if (!parsed.ok) return { error: parsed.error };
   const d = parsed.data;
-  const email = d.email.toLowerCase();
+  const email = d.email;
   const db = await getDb();
-  const dup = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, email));
-  if (dup.some((r) => r.id !== d.id)) return { error: "Someone with that email already exists." };
+  if (email) {
+    const dup = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, email));
+    if (dup.some((r) => r.id !== d.id)) return { error: "Someone with that email already exists." };
+  }
+  if (d.role === "admin" && !email && !d.id) return { error: "Admins sign in with Google, so they need an email." };
   if (d.id && d.partnerUserId === d.id) return { error: "A person cannot be their own partner." };
 
   const values = {
@@ -49,14 +53,17 @@ export async function savePerson(_prev: ActionState, fd: FormData): Promise<Acti
     const prev = all.find((u) => u.id === id);
     if (!prev) return { error: "Person not found." };
     if (prev.email !== email && isAdminEmail(prev.email, adminEmailsFromEnv())) {
-      return { error: "This account is listed in ADMIN_EMAILS; change the env var before changing its email." };
+      return { error: "This account is listed in ADMIN_EMAILS; change the env var before changing or removing its email." };
+    }
+    if (!email && prev.role === "admin") {
+      return { error: "Admins sign in with Google, so they need an email. Make them a visitor first." };
     }
     await db.update(schema.users).set(values).where(eq(schema.users.id, id));
     if (prev.partnerUserId && prev.partnerUserId !== d.partnerUserId) {
       await db.update(schema.users).set({ partnerUserId: null }).where(and(eq(schema.users.id, prev.partnerUserId), eq(schema.users.partnerUserId, id)));
     }
   } else {
-    const [row] = await db.insert(schema.users).values({ ...values, role: isAdminEmail(email, adminEmailsFromEnv()) ? "admin" : d.role }).returning({ id: schema.users.id });
+    const [row] = await db.insert(schema.users).values({ ...values, role: isAdminEmail(email, adminEmailsFromEnv()) ? "admin" : email ? d.role : "visitor" }).returning({ id: schema.users.id });
     id = row.id;
   }
   if (d.partnerUserId) {
@@ -81,6 +88,11 @@ export async function setPersonRole(_prev: ActionState, fd: FormData): Promise<A
   await requireAdmin();
   const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), role: z.enum(["admin", "visitor"]) }), fd);
   if (!parsed.ok) return { error: parsed.error };
+  if (parsed.data.role === "admin") {
+    const db = await getDb();
+    const target = (await db.select().from(schema.users).where(eq(schema.users.id, parsed.data.id as number)))[0];
+    if (target && !target.email) return { error: "Add an email first - admins sign in with Google." };
+  }
   return guarded(parsed.data.id as number, { role: parsed.data.role });
 }
 

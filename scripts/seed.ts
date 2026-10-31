@@ -42,6 +42,7 @@ async function main() {
       { name: "Sam Okafor", email: "sam@example.com", hasDog: true, dogNotes: "Biscuit, 40lb beagle mix, friendly, crate-trained" },
       { name: "Riley Chen", email: "riley@example.com", petAllergy: true, notes: "Severe cat/dog dander allergy" },
       { name: "Morgan Patel", email: "morgan@example.com", notes: "Vegetarian" },
+      { name: "Casey Brooks", notes: "Family friend, no email on file (can't sign in)" },
     ])
     .returning();
   await db.update(schema.users).set({ partnerUserId: jordan.id }).where(sql`id = ${alex.id}`);
@@ -95,9 +96,23 @@ async function main() {
     .values([
       { title: "D&D one-shot: The Sunken Vault", kind: "dnd", startAt: at(4, "18:00"), endAt: at(4, "23:00"), expectedHeadcount: 6, description: "Level 3 one-shot, pizza provided.", status: "confirmed", visibility: "public" },
       { title: "Wingspan afternoon", kind: "activity", startAt: at(1, "14:00"), endAt: at(1, "17:00"), expectedHeadcount: 4, description: "Casual afternoon with tea.", status: "confirmed", visibility: "public" },
+      { title: "Weekly game night", kind: "game_night", startAt: at(2, "19:00"), endAt: at(2, "23:00"), expectedHeadcount: 6, description: "Weekly board games and snacks.", status: "confirmed", visibility: "public", recurrence: "weekly" },
     ])
     .returning();
   await db.insert(schema.eventGames).values([{ eventId: eventRows[1].id, gameId: wingspan.id }, { eventId: eventRows[1].id, gameId: cascadia.id }]);
+
+  // A handful of example chores (development seed only; never created by migrations or in production paths).
+  const sampleChores = await db
+    .insert(schema.chores)
+    .values([
+      { title: "Take out recycling", area: "Kitchen", category: "cleaning", scheduleType: "fixed", recurrence: "weekly", weekdays: [2], estimatedMinutes: 10, assigneeUserId: chiyoung.id },
+      { title: "Vacuum the game room", area: "Game room", category: "cleaning", scheduleType: "fixed", recurrence: "weekly", weekdays: [6], estimatedMinutes: 25, avoidWhenGuests: true },
+      { title: "Replace HVAC filter", area: "Basement", category: "maintenance", scheduleType: "after_completion", intervalCount: 90, intervalUnit: "days", estimatedMinutes: 15, assigneeUserId: fiancee.id, notes: "20x25x1" },
+      { title: "Clean gutters", area: "Yard", category: "seasonal", scheduleType: "fixed", recurrence: "yearly", monthOfYear: 11, dayOfMonth: 15, activeMonths: [10, 11], estimatedMinutes: 120 },
+      { title: "Deep-clean the oven", area: "Kitchen", category: "cleaning", scheduleType: "one_off", dueDate: shiftDayKey(today, 5), estimatedMinutes: 45 },
+    ])
+    .returning();
+  await db.insert(schema.choreCompletions).values({ choreId: sampleChores[2].id, doneAt: at(-100, "10:00"), doneByUserId: fiancee.id, cost: "18.50", note: "Bought a 2-pack" });
 
   await db.insert(schema.hostAvailability).values({ kind: "away", startAt: at(10, "00:00"), endAt: at(13, "00:00"), note: "Wedding venue visit" });
 

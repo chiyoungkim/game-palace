@@ -8,7 +8,7 @@ export default async function NewPerson() {
   const house = await loadHouse();
   return (
     <>
-      <PageHeader title="Add person" subtitle="They'll be able to sign in with this Google email." />
+      <PageHeader title="Add person" subtitle="Add an email if they should be able to sign in with Google." />
       <PersonForm people={house.users} />
     </>
   );

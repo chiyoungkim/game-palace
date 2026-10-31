@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildVisitorView } from "@/lib/visitor";
+import { buildVisitorEvent, buildVisitorView } from "@/lib/visitor";
 import { parseLocalInput } from "@/lib/time";
 
 const tz = "America/New_York";
@@ -45,6 +45,24 @@ describe("visitor view never leaks admin data", () => {
   it("contains no links into admin pages", () => {
     expect(json).not.toContain("/stays/");
     expect(json).not.toContain("/library");
-    expect(json).not.toContain("href");
+    for (const m of json.matchAll(/"href":"([^"]*)"/g)) expect(m[1] === "" || m[1].startsWith("/welcome/events/")).toBe(true);
+  });
+});
+
+describe("visitor event detail", () => {
+  const occ = (over: Record<string, unknown> = {}, ev: Record<string, unknown> = {}) => ({
+    title: "Game night", startAt: L("2026-11-10T19:00"), endAt: L("2026-11-10T23:00"), recurring: true, status: "scheduled",
+    event: { kind: "game_night", status: "confirmed", visibility: "public", ...ev }, description: "SECRET-DESC", expectedHeadcount: 12, ...over,
+  });
+  it("shows public confirmed occurrences without description or headcount", () => {
+    const v = buildVisitorEvent(occ(), ["Wingspan"]);
+    expect(v?.title).toBe("Game night");
+    expect(JSON.stringify(v)).not.toMatch(/SECRET-DESC|12/);
+  });
+  it("refuses private, proposed, cancelled and missing events", () => {
+    expect(buildVisitorEvent(occ({}, { visibility: "private" }), [])).toBeNull();
+    expect(buildVisitorEvent(occ({}, { status: "proposed" }), [])).toBeNull();
+    expect(buildVisitorEvent(occ({ status: "cancelled" }), [])).toBeNull();
+    expect(buildVisitorEvent(null, [])).toBeNull();
   });
 });

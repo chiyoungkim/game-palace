@@ -14,7 +14,7 @@ export interface PalaceItem {
 
 export interface PalaceInput {
   tz: string;
-  events: { id: number; title: string; kind: string; startAt: Date; endAt: Date; status: string; visibility?: string }[];
+  events: { id: number; title: string; kind: string; startAt: Date; endAt: Date; status: string; visibility?: string; originalStart?: Date }[];
   stays: {
     id: number;
     status: string;
@@ -27,7 +27,7 @@ export interface PalaceInput {
   availability: { id: number; kind: "away" | "not_hosting"; startAt: Date; endAt: Date; note?: string | null }[];
   reservations: { id: number; gameName: string; gameId: number; kind: string; status: string; forDate: string | null }[];
   /** Link builder (host UI links to detail pages; guest UI later may omit). */
-  hrefs?: { stay?: (id: number) => string; event?: (id: number) => string; game?: (id: number) => string };
+  hrefs?: { stay?: (id: number) => string; event?: (id: number, originalStart?: Date) => string; game?: (id: number) => string };
 }
 
 /** Calendar days (yyyy-MM-dd in tz) touched by [start, end). */
@@ -62,13 +62,13 @@ export function buildPalaceItems(input: PalaceInput): Record<string, PalaceItem[
     if (e.status !== "confirmed" || e.visibility === "private") continue;
     for (const day of daysCovered(e.startAt, e.endAt, tz)) {
       push({
-        key: `event-${e.id}-${day}`,
+        key: `event-${e.id}-${e.originalStart?.getTime() ?? 0}-${day}`,
         day,
         type: "event",
         label: e.title,
         detail: e.kind.replace("_", " "),
         time: day === dayKey(e.startAt, tz) ? fmt(e.startAt, tz, "h:mm a") : undefined,
-        href: input.hrefs?.event?.(e.id),
+        href: input.hrefs?.event?.(e.id, e.originalStart),
       });
     }
   }

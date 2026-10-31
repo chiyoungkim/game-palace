@@ -8,7 +8,9 @@ import {
   timestamp,
   jsonb,
   date,
+  numeric,
   primaryKey,
+  unique,
 } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -21,6 +23,12 @@ export const changeStatus = pgEnum("change_status", ["pending", "approved", "dec
 export const availabilityKind = pgEnum("availability_kind", ["away", "not_hosting"]);
 export const eventKind = pgEnum("event_kind", ["game_night", "dnd", "party", "activity", "other"]);
 export const eventStatus = pgEnum("event_status", ["proposed", "confirmed", "cancelled"]);
+export const recurrenceKind = pgEnum("recurrence_kind", ["none", "weekly", "every_2_weeks", "monthly_by_weekday", "monthly_by_date"]);
+export const occurrenceStatus = pgEnum("occurrence_status", ["cancelled", "modified"]);
+export const choreCategory = pgEnum("chore_category", ["cleaning", "maintenance", "seasonal", "yard", "other"]);
+export const choreScheduleType = pgEnum("chore_schedule_type", ["fixed", "after_completion", "one_off"]);
+export const choreRecurrence = pgEnum("chore_recurrence", ["daily", "weekly", "every_n_weeks", "monthly_by_date", "monthly_by_weekday", "every_n_months", "yearly"]);
+export const choreIntervalUnit = pgEnum("chore_interval_unit", ["days", "weeks", "months"]);
 export const rsvp = pgEnum("rsvp", ["yes", "maybe", "no"]);
 export const taskKind = pgEnum("task_kind", ["turnover", "pre_arrival_reset", "post_event", "laundry", "restock", "custom"]);
 export const taskStatus = pgEnum("task_status", ["todo", "done", "skipped"]);
@@ -39,12 +47,14 @@ export const settings = pgTable("settings", {
   turnoverBufferHours: integer("turnover_buffer_hours").notNull().default(3),
   emptyRoomResetDays: integer("empty_room_reset_days").notNull().default(14),
   icsToken: text("ics_token").notNull(),
+  includeChoresInCalendar: boolean("include_chores_in_calendar").notNull().default(true),
 });
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
-  email: text("email").notNull().unique(),
+  // Optional: people without an email simply cannot sign in. Unique when present (Postgres allows many NULLs).
+  email: text("email").unique(),
   role: userRole("role").notNull().default("visitor"),
   disabled: boolean("disabled").notNull().default(false),
   lastLoginAt: ts("last_login_at"),
@@ -81,7 +91,28 @@ export const events = pgTable("events", {
   visibility: visibility("visibility").notNull().default("public"),
   status: eventStatus("status").notNull().default("confirmed"),
   proposedById: integer("proposed_by_id").references(() => users.id, { onDelete: "set null" }),
+  // The event row is the series master; startAt/endAt describe the FIRST occurrence.
+  recurrence: recurrenceKind("recurrence").notNull().default("none"),
+  recurrenceEndsOn: date("recurrence_ends_on", { mode: "string" }),
+  recurrenceCount: integer("recurrence_count"),
 });
+
+/** Per-occurrence exceptions to a recurring event: keyed by the occurrence's ORIGINAL start. */
+export const eventOccurrenceOverrides = pgTable(
+  "event_occurrence_overrides",
+  {
+    id: serial("id").primaryKey(),
+    eventId: integer("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
+    originalStart: ts("original_start").notNull(),
+    status: occurrenceStatus("status").notNull(),
+    startAt: ts("start_at"),
+    endAt: ts("end_at"),
+    title: text("title"),
+    description: text("description"),
+    expectedHeadcount: integer("expected_headcount"),
+  },
+  (t) => [unique("event_occurrence_overrides_event_start_uq").on(t.eventId, t.originalStart)],
+);
 
 export const stays = pgTable("stays", {
   id: serial("id").primaryKey(),
@@ -95,6 +126,7 @@ export const stays = pgTable("stays", {
   bringingDog: boolean("bringing_dog").notNull().default(false),
   dogCount: integer("dog_count").notNull().default(0),
   eventId: integer("event_id").references(() => events.id, { onDelete: "set null" }),
+  eventOccurrenceStart: ts("event_occurrence_start"),
   pickupNeeded: boolean("pickup_needed").notNull().default(false),
   pickupDetails: text("pickup_details"),
   earlyCheckin: boolean("early_checkin").notNull().default(false),
@@ -214,4 +246,54 @@ export const linenSets = pgTable("linen_sets", {
   fitsRoomId: integer("fits_room_id").references(() => rooms.id, { onDelete: "set null" }),
   status: linenStatus("status").notNull().default("clean"),
   notes: text("notes"),
+});
+
+/** House-maintenance chores (admin-only). Separate from guest-driven cleaning_tasks. */
+export const chores = pgTable("chores", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  description: text("description"),
+  area: text("area"),
+  roomId: integer("room_id").references(() => rooms.id, { onDelete: "set null" }),
+  category: choreCategory("category").notNull().default("cleaning"),
+  /** null = anyone */
+  assigneeUserId: integer("assignee_user_id").references(() => users.id, { onDelete: "set null" }),
+  scheduleType: choreScheduleType("schedule_type").notNull().default("fixed"),
+  // fixed schedules
+  recurrence: choreRecurrence("recurrence"),
+  /** weekdays 0=Sun..6=Sat (weekly) */
+  weekdays: integer("weekdays").array().notNull().default([]),
+  /** N for every_n_weeks / every_n_months; also the interval count for after_completion */
+  intervalCount: integer("interval_count"),
+  /** unit for after_completion */
+  intervalUnit: choreIntervalUnit("interval_unit"),
+  dayOfMonth: integer("day_of_month"),
+  /** 1-4, or 5 = last (monthly_by_weekday) */
+  weekOfMonth: integer("week_of_month"),
+  monthOfYear: integer("month_of_year"),
+  /** anchor for every_n_weeks / every_n_months (yyyy-MM-dd) */
+  startDate: date("start_date"),
+  // one_off
+  dueDate: date("due_date"),
+  /** months (1-12) in which the chore applies; empty = all year */
+  activeMonths: integer("active_months").array().notNull().default([]),
+  estimatedMinutes: integer("estimated_minutes"),
+  avoidWhenGuests: boolean("avoid_when_guests").notNull().default(false),
+  active: boolean("active").notNull().default(true),
+  notes: text("notes"),
+  snoozedUntil: ts("snoozed_until"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const choreCompletions = pgTable("chore_completions", {
+  id: serial("id").primaryKey(),
+  choreId: integer("chore_id").notNull().references(() => chores.id, { onDelete: "cascade" }),
+  doneAt: ts("done_at").notNull().defaultNow(),
+  doneByUserId: integer("done_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  note: text("note"),
+  cost: numeric("cost", { precision: 10, scale: 2 }),
+  /** "Skip this time": counts as handled for scheduling but not as work done or cost. */
+  skipped: boolean("skipped").notNull().default(false),
+  /** The scheduled day (yyyy-MM-dd) this completion satisfies; lets you finish a chore early. */
+  forDate: date("for_date"),
 });

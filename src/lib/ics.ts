@@ -1,4 +1,6 @@
 export interface IcsEvent {
+  /** All-day event: start/end are calendar days (yyyy-MM-dd); DTEND is exclusive. */
+  allDay?: { startDay: string; endDay: string };
   uid: string;
   summary: string;
   start: Date;
@@ -60,8 +62,13 @@ export function buildIcs(events: IcsEvent[], opts: { name: string; timezone: str
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${e.uid}@${domain}`);
     lines.push(`DTSTAMP:${icsDate(e.stamp ?? e.start)}`);
-    lines.push(`DTSTART:${icsDate(e.start)}`);
-    lines.push(`DTEND:${icsDate(e.end)}`);
+    if (e.allDay) {
+      lines.push(`DTSTART;VALUE=DATE:${e.allDay.startDay.replaceAll("-", "")}`);
+      lines.push(`DTEND;VALUE=DATE:${e.allDay.endDay.replaceAll("-", "")}`);
+    } else {
+      lines.push(`DTSTART:${icsDate(e.start)}`);
+      lines.push(`DTEND:${icsDate(e.end)}`);
+    }
     lines.push(`SUMMARY:${escapeText(e.summary)}`);
     if (e.description) lines.push(`DESCRIPTION:${escapeText(e.description)}`);
     if (e.location) lines.push(`LOCATION:${escapeText(e.location)}`);
@@ -70,3 +77,6 @@ export function buildIcs(events: IcsEvent[], opts: { name: string; timezone: str
   lines.push("END:VCALENDAR");
   return lines.map(foldLine).join("\r\n") + "\r\n";
 }
+
+/** Stable UID for one occurrence of a recurring event (keyed by the occurrence's original start). */
+export const eventOccurrenceUid = (eventId: number, originalStart: Date) => `event-${eventId}-${originalStart.toISOString()}`;

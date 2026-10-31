@@ -26,6 +26,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
           <span className="flex flex-wrap items-center gap-2">
             <span className={`badge ${person.role === "admin" ? "bg-brand/15 text-brand" : "bg-muted/15 text-muted"}`} data-testid="role-badge">{person.role}</span>
             {person.disabled && <Badge tone="cancelled">disabled</Badge>}
+            {!person.email && <span className="badge bg-muted/20 text-muted">No sign-in</span>}
             {pinned && <span className="badge bg-plum/15 text-plum">ADMIN_EMAILS</span>}
             <span>{person.lastLoginAt ? `Last sign-in ${fmtShort(person.lastLoginAt, tz)}` : "Never signed in"}</span>
             {person.id === me.id && <span>(you)</span>}

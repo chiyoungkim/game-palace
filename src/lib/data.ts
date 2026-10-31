@@ -27,13 +27,14 @@ export async function ensureSettings(): Promise<Settings> {
 export async function loadHouse() {
   const db = await getDb();
   const settings = await ensureSettings();
-  const [rooms, users, stays, availability, events, supplies] = await Promise.all([
+  const [rooms, users, stays, availability, events, supplies, overrides] = await Promise.all([
     db.select().from(schema.rooms).orderBy(asc(schema.rooms.sortOrder), asc(schema.rooms.id)),
     db.select().from(schema.users).orderBy(asc(schema.users.name)),
     db.select().from(schema.stays).orderBy(asc(schema.stays.arriveAt)),
     db.select().from(schema.hostAvailability).orderBy(asc(schema.hostAvailability.startAt)),
     db.select().from(schema.events).orderBy(asc(schema.events.startAt)),
     db.select().from(schema.supplyItems).orderBy(asc(schema.supplyItems.name)),
+    db.select().from(schema.eventOccurrenceOverrides),
   ]);
   return {
     settings,
@@ -42,6 +43,7 @@ export async function loadHouse() {
     stays,
     availability,
     events,
+    overrides,
     supplies,
     userById: new Map(users.map((u) => [u.id, u])),
     roomById: new Map(rooms.map((r) => [r.id, r])),

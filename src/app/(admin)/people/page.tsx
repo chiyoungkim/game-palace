@@ -11,7 +11,7 @@ export default async function PeoplePage() {
   const tz = house.settings.timezone;
   return (
     <>
-      <PageHeader title="People" subtitle={`${people.length} people · adding someone invites their Google email`} actions={<LinkButton primary href="/people/new">+ Add person</LinkButton>} />
+      <PageHeader title="People" subtitle={`${people.length} people · add an email to let them sign in`} actions={<LinkButton primary href="/people/new">+ Add person</LinkButton>} />
       {people.length === 0 ? (
         <Empty>No people yet.</Empty>
       ) : (
@@ -28,8 +28,9 @@ export default async function PeoplePage() {
                         {g.name}
                         <span className={`badge ${g.role === "admin" ? "bg-brand/15 text-brand" : "bg-muted/15 text-muted"}`}>{g.role}</span>
                         {g.disabled && <Badge tone="cancelled">disabled</Badge>}
+                        {!g.email && <span className="badge bg-muted/20 text-muted" data-testid="no-signin">No sign-in</span>}
                       </div>
-                      <div className="text-sm text-muted">{g.email}</div>
+                      <div className="text-sm text-muted">{g.email ?? "no email"}</div>
                     </div>
                     <span className="text-xs text-muted">{count} stay{count === 1 ? "" : "s"}</span>
                   </div>

@@ -15,6 +15,8 @@ export interface CleaningEvent {
   id: number;
   title: string;
   endAt: Date;
+  /** Original start of one occurrence of a recurring event. Omit/null for one-off events. */
+  occurrenceStart?: Date | null;
 }
 export interface CleaningRoom {
   id: number;
@@ -51,6 +53,10 @@ export const TURNOVER_CHECKLIST = [
 ];
 export const RESET_CHECKLIST = ["Dust surfaces", "Air out the room", "Check the bed is made", "Put towels out"];
 export const POST_EVENT_CHECKLIST = ["Dishes", "Wipe tables", "Floors", "Trash", "Recycling"];
+
+/** One-off events keep their original key; occurrences of a series add the occurrence's original start. */
+export const postEventKey = (eventId: number, occurrenceStart?: Date | null) =>
+  occurrenceStart ? `post_event:event:${eventId}:${occurrenceStart.toISOString()}` : `post_event:event:${eventId}`;
 
 /**
  * Deterministic cleaning task generator. Inputs must already be filtered to
@@ -121,9 +127,10 @@ export function generateCleaningTasks(
     }
   }
 
-  for (const ev of [...events].sort((a, b) => a.id - b.id)) {
+  const sortedEvents = [...events].sort((a, b) => a.id - b.id || (a.occurrenceStart?.getTime() ?? 0) - (b.occurrenceStart?.getTime() ?? 0));
+  for (const ev of sortedEvents) {
     drafts.push({
-      autoKey: `post_event:event:${ev.id}`,
+      autoKey: postEventKey(ev.id, ev.occurrenceStart),
       kind: "post_event",
       title: `Post-event reset: ${ev.title}`,
       roomId: null,

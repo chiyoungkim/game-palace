@@ -7,7 +7,7 @@ import { approveStay, assignRoom, cancelStay, declineStay, reopenStay } from "@/
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import { Badge, Check, Hidden, LinkButton, PageHeader, Section, Warnings } from "@/components/ui";
 import { guestLabel, loadHouse, ruleContext, toStayLike } from "@/lib/data";
-import { fmtRange, fmtShort, nights } from "@/lib/format";
+import { fmtDay, fmtRange, fmtShort, nights } from "@/lib/format";
 import { checkStay, hasBlock } from "@/lib/rules";
 
 export default async function StayDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -44,7 +44,7 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
     ["Plus-one", stay.plusOneNotes],
     ["Guest notes", stay.guestNotes],
     ["Host notes", stay.hostNotes],
-    ["Event", event ? <Link key="e" className="link" href="/events">{event.title}</Link> : null],
+    ["Event", event ? <Link key="e" className="link" href={stay.eventOccurrenceStart ? `/events/${event.id}?o=${encodeURIComponent(stay.eventOccurrenceStart.toISOString())}` : `/events/${event.id}`}>{event.title}{stay.eventOccurrenceStart ? ` · ${fmtDay(stay.eventOccurrenceStart, house.settings.timezone)}` : ""}</Link> : null],
   ];
 
   return (

@@ -9,11 +9,11 @@ export function PersonForm({ person, people }: { person?: User; people: User[] }
       {person && <Hidden name="id" value={person.id} />}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name"><input name="name" className="input" required defaultValue={person?.name} /></Field>
-        <Field label="Email" hint="Their Google account email. This is how they sign in, so adding someone here invites them.">
-          <input name="email" type="email" className="input" required defaultValue={person?.email} />
+        <Field label="Email (optional)" hint="Add an email if they should be able to sign in. It must be their Google account email.">
+          <input name="email" type="email" className="input" defaultValue={person?.email ?? ""} />
         </Field>
         {!person && (
-          <Field label="Role" hint="Visitors get a read-only view. Admins can manage everything.">
+          <Field label="Role" hint="Visitors get a read-only view. Admins can manage everything (needs an email).">
             <select name="role" className="input" defaultValue="visitor">
               <option value="visitor">Visitor</option>
               <option value="admin">Admin</option>

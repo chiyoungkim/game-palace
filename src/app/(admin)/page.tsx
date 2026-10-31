@@ -1,10 +1,13 @@
+import { expandEvents, occHref } from "@/lib/occurrences";
+import { TodoRow } from "@/components/TodoRow";
+import { loadChores } from "@/lib/chores-data";
 import { requireAdminPage } from "@/lib/authz";
 import Link from "next/link";
-import { eq, asc } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { guestLabel, isLow, loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { checkStay } from "@/lib/rules";
-import { fmt, startOfDayTz } from "@/lib/time";
+import { fmt } from "@/lib/time";
 import { fmtShort, fmtDay } from "@/lib/format";
 import { Badge, Empty, PageHeader, Section } from "@/components/ui";
 
@@ -15,15 +18,13 @@ export default async function Dashboard() {
   const { settings, stays, userById, roomById } = house;
   const tz = settings.timezone;
   const now = new Date();
-  const todayStart = startOfDayTz(now, tz);
-  const tomorrowStart = startOfDayTz(new Date(startOfDayTz(now, tz).getTime() + 30 * 3600_000), tz);
   const in7 = new Date(now.getTime() + 7 * 86400_000);
 
-  const tasks = await db.select().from(schema.cleaningTasks).where(eq(schema.cleaningTasks.status, "todo")).orderBy(asc(schema.cleaningTasks.dueAt));
-  const dueTasks = tasks
-    .filter((t) => t.dueAt < tomorrowStart)
-    .sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.dueAt.getTime() - b.dueAt.getTime());
   const reqGames = await db.select().from(schema.gameRequests).where(eq(schema.gameRequests.status, "pending"));
+  const choreData = await loadChores(now);
+  const todo = choreData.items;
+
+  const upcomingEvents = expandEvents(house.events, house.overrides, { from: now, to: in7 }, tz);
 
   const approved = stays.filter((s) => s.status === "approved");
   const here = approved.filter((s) => s.arriveAt <= now && s.departAt > now);
@@ -57,6 +58,21 @@ export default async function Dashboard() {
                   <span className="text-right text-sm text-muted">
                     {s.roomId ? roomById.get(s.roomId)?.name : "No room"} · until {fmtShort(s.departAt, tz)}
                   </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+
+        <Section title="Events this week" actions={<Link href="/events" className="link text-sm">All events</Link>}>
+          {upcomingEvents.length === 0 ? (
+            <Empty>No events in the next 7 days.</Empty>
+          ) : (
+            <ul className="divide-y divide-line">
+              {upcomingEvents.map((o) => (
+                <li key={`${o.event.id}-${o.originalStart.getTime()}`} className="flex items-center justify-between gap-3 py-2.5">
+                  <Link href={o.recurring ? occHref("/events", o.event.id, o.originalStart) : `/events/${o.event.id}`} className="font-medium hover:underline">{o.title}</Link>
+                  <span className="text-right text-sm text-muted">{fmtShort(o.startAt, tz)}</span>
                 </li>
               ))}
             </ul>
@@ -100,24 +116,16 @@ export default async function Dashboard() {
           )}
         </Section>
 
-        <Section title="Cleaning due" actions={<Link href="/cleaning" className="link text-sm">Open cleaning</Link>}>
-          {dueTasks.length === 0 ? (
-            <Empty>Nothing due today. 🎉</Empty>
+        <Section title="To do this week" actions={<Link href="/chores" className="link text-sm">Open chores</Link>}>
+          {todo.length === 0 ? (
+            <Empty>Nothing due this week. 🎉</Empty>
           ) : (
-            <ul className="divide-y divide-line">
-              {dueTasks.map((t) => (
-                <li key={t.id} className="flex items-center justify-between gap-3 py-2.5">
-                  <span className="flex items-center gap-2 font-medium">
-                    {t.urgent && <Badge tone="urgent">urgent</Badge>}
-                    {t.title}
-                  </span>
-                  <span className={`text-sm ${t.dueAt < todayStart ? "font-semibold text-danger" : "text-muted"}`}>
-                    {t.dueAt < todayStart ? "overdue · " : ""}
-                    {fmtShort(t.dueAt, tz)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="divide-y divide-line" data-testid="dashboard-todo">
+                {todo.slice(0, 8).map((i) => <TodoRow key={i.key} item={i} assignee={choreData.users.find((u) => u.id === i.assigneeId)?.name ?? null} compact />)}
+              </ul>
+              {todo.length > 8 && <p className="mt-2 text-sm text-muted">+ {todo.length - 8} more in <Link href="/chores" className="link">Chores</Link></p>}
+            </>
           )}
         </Section>
 

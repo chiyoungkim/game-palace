@@ -4,6 +4,7 @@ import { guestLabel, loadHouse, type Stay } from "@/lib/data";
 import { dayKey, dayStarts, fmt, positionInDays, shiftDayKey } from "@/lib/time";
 import { fmtShort } from "@/lib/format";
 import { PageHeader } from "@/components/ui";
+import { expandEvents, occHref } from "@/lib/occurrences";
 
 const DAYS = 28;
 const COL = 52;
@@ -76,17 +77,17 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const unassigned = visible.filter((s) => !s.roomId);
   if (unassigned.length) rows.push({ id: "none", name: "Unassigned", sub: "needs a room", items: unassigned.map(stayItem) });
 
-  const events = house.events.filter((e) => e.status !== "cancelled" && e.startAt < rangeEnd && e.endAt > rangeStart);
+  const events = expandEvents(house.events, house.overrides, { from: rangeStart, to: rangeEnd }, tz);
   const eventLayout = layout(
-    events.map((e) => ({
-      key: `e${e.id}`,
-      start: positionInDays(e.startAt, starts),
-      end: positionInDays(e.endAt, starts),
+    events.map((o) => ({
+      key: `e${o.event.id}-${o.originalStart.getTime()}`,
+      start: positionInDays(o.startAt, starts),
+      end: positionInDays(o.endAt, starts),
       node: {
-        href: "/events",
-        title: `${e.title} · ${fmtShort(e.startAt, tz)}${e.status === "proposed" ? " (proposed)" : ""}`,
-        className: e.status === "proposed" ? "border-2 border-dashed border-plum bg-plum/10 text-plum" : "bg-plum text-white",
-        text: `🎲 ${e.title}`,
+        href: o.recurring ? occHref("/events", o.event.id, o.originalStart) : `/events/${o.event.id}`,
+        title: `${o.title} · ${fmtShort(o.startAt, tz)}${o.event.status === "proposed" ? " (proposed)" : ""}${o.recurring ? " · repeats" : ""}`,
+        className: o.event.status === "proposed" ? "border-2 border-dashed border-plum bg-plum/10 text-plum" : "bg-plum text-white",
+        text: `🎲 ${o.title}`,
       },
     })),
     2.4,

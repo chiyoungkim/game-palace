@@ -35,6 +35,8 @@ export function buildVisitorView(input: Omit<PalaceInput, "hrefs"> & { games: Ga
   const items = buildPalaceItems({
     ...rest,
     availability: rest.availability.map((a) => ({ id: a.id, kind: a.kind, startAt: a.startAt, endAt: a.endAt, note: null })),
+    // The only links a visitor ever gets: read-only event pages under /welcome.
+    hrefs: { event: (id, o) => (o ? `/welcome/events/${id}?o=${encodeURIComponent(o.toISOString())}` : `/welcome/events/${id}`) },
   });
   return {
     items,
@@ -53,4 +55,26 @@ export function buildVisitorView(input: Omit<PalaceInput, "hrefs"> & { games: Ga
       available: g.available,
     })),
   };
+}
+
+export interface VisitorEvent {
+  title: string;
+  kind: string;
+  startAt: Date;
+  endAt: Date;
+  cancelled: boolean;
+  recurring: boolean;
+  games: string[];
+}
+
+/**
+ * Read-only occurrence detail for visitors. Returns null (-> 404) for anything a visitor must not see:
+ * private, proposed or cancelled events. Never includes description, headcount or notes.
+ */
+export function buildVisitorEvent(
+  occ: { title: string; startAt: Date; endAt: Date; recurring: boolean; status: string; event: { kind: string; status: string; visibility: string } } | null,
+  gameNames: string[],
+): VisitorEvent | null {
+  if (!occ || occ.event.visibility !== "public" || occ.event.status !== "confirmed" || occ.status === "cancelled") return null;
+  return { title: occ.title, kind: occ.event.kind, startAt: occ.startAt, endAt: occ.endAt, cancelled: false, recurring: occ.recurring, games: gameNames };
 }

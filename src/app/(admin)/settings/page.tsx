@@ -1,5 +1,6 @@
 import { requireAdminPage } from "@/lib/authz";
 import { headers } from "next/headers";
+import { setIncludeChoresInCalendar } from "@/app/actions/chores";
 import { regenerateIcsToken, saveSettings } from "@/app/actions/house";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import { Field, PageHeader, Section } from "@/components/ui";
@@ -35,6 +36,12 @@ export default async function SettingsPage() {
             Treat this URL like a password.
           </p>
           <input readOnly className="input font-mono text-xs" value={url} aria-label="ICS feed URL" data-testid="ics-url" />
+          <form action={setIncludeChoresInCalendar} className="mt-3 flex flex-wrap items-center gap-3">
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" name="include" defaultChecked={s.includeChoresInCalendar} className="size-4 accent-brand" /> Include chores due in the next 60 days (all-day, 🧹)
+            </label>
+            <button className="btn btn-sm">Save</button>
+          </form>
           <form action={regenerateIcsToken} className="mt-3">
             <ConfirmButton message="Generate a new feed URL? The old one will stop working.">Regenerate URL</ConfirmButton>
           </form>

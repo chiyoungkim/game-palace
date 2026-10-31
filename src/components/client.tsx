@@ -21,18 +21,23 @@ export function ActionForm({
   children,
   className,
   resetOnSuccess,
+  onSuccess,
   ...rest
 }: {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   children: ReactNode;
   className?: string;
   resetOnSuccess?: boolean;
+  /** Called once after the action reports ok (client callers only). */
+  onSuccess?: () => void;
 } & Omit<ComponentProps<"form">, "action">) {
   const [state, formAction] = useActionState(action, null);
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state?.ok && resetOnSuccess) ref.current?.reset();
-  }, [state, resetOnSuccess]);
+    if (state?.ok) onSuccess?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
   return (
     <form ref={ref} action={formAction} className={className} {...rest}>
       {children}
@@ -76,6 +81,7 @@ const LINKS: { href: string; label: string; icon: string }[] = [
   { href: "/library", label: "Game library", icon: "🎲" },
   { href: "/events", label: "Events", icon: "🎉" },
   { href: "/cleaning", label: "Cleaning", icon: "🧹" },
+  { href: "/chores", label: "Chores", icon: "🛠" },
   { href: "/supplies", label: "Supplies", icon: "📦" },
   { href: "/rooms", label: "Rooms", icon: "🚪" },
   { href: "/availability", label: "Availability", icon: "✈️" },

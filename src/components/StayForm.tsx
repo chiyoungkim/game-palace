@@ -2,13 +2,23 @@ import { saveStay } from "@/app/actions/stays";
 import { ActionForm, Submit } from "@/components/client";
 import { Check, Field, Hidden } from "@/components/ui";
 import type { House, Stay } from "@/lib/data";
+import { expandEvents } from "@/lib/occurrences";
+import { fmtDay } from "@/lib/format";
 import { toInputValue } from "@/lib/time";
 
 export function StayForm({ house, stay, defaults }: { house: House; stay?: Stay; defaults?: { guestId?: number } }) {
   const tz = house.settings.timezone;
   const guests = house.users.filter((u) => !u.disabled);
   const rooms = house.rooms.filter((r) => r.active || r.id === stay?.roomId);
-  const events = house.events.filter((e) => e.status !== "cancelled");
+  const now = new Date();
+  const oneOffs = house.events.filter((e) => e.status !== "cancelled" && e.recurrence === "none");
+  const occurrences = expandEvents(
+    house.events.filter((e) => e.recurrence !== "none"),
+    house.overrides,
+    { from: new Date(now.getTime() - 7 * 86400_000), to: new Date(now.getTime() + 120 * 86400_000) },
+    tz,
+  );
+  const currentValue = stay?.eventId ? (stay.eventOccurrenceStart ? `${stay.eventId}@${stay.eventOccurrenceStart.toISOString()}` : String(stay.eventId)) : "";
   return (
     <ActionForm action={saveStay} className="card space-y-5 p-4 sm:p-6">
       {stay && <Hidden name="id" value={stay.id} />}
@@ -50,10 +60,16 @@ export function StayForm({ house, stay, defaults }: { house: House; stay?: Stay;
           </select>
         </Field>
         <Field label="Linked event">
-          <select name="eventId" className="input" defaultValue={stay?.eventId ?? ""}>
+          <select name="eventId" className="input" defaultValue={currentValue}>
             <option value="">None</option>
-            {events.map((e) => (
+            {currentValue && !oneOffs.some((e) => String(e.id) === currentValue) && !occurrences.some((o) => `${o.event.id}@${o.originalStart.toISOString()}` === currentValue) && (
+              <option value={currentValue}>{house.events.find((e) => e.id === stay?.eventId)?.title ?? "Event"}{stay?.eventOccurrenceStart ? ` · ${fmtDay(stay.eventOccurrenceStart, tz)}` : ""} (current)</option>
+            )}
+            {oneOffs.map((e) => (
               <option key={e.id} value={e.id}>{e.title}</option>
+            ))}
+            {occurrences.map((o) => (
+              <option key={`${o.event.id}@${o.originalStart.toISOString()}`} value={`${o.event.id}@${o.originalStart.toISOString()}`}>{o.title} · {fmtDay(o.startAt, tz)}</option>
             ))}
           </select>
         </Field>

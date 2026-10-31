@@ -2,11 +2,10 @@
 
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { ensureSettings, newToken } from "@/lib/data";
-import { checkbox, idField, localDateTime, optInt, optStr, parseForm, reqInt, reqStr, requireAdmin, formObject, type ActionState } from "@/lib/forms";
+import { checkbox, idField, localDateTime, optStr, parseForm, reqInt, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
 import { syncCleaning } from "@/lib/sync";
 import { parseLocalInput } from "@/lib/time";
 
@@ -77,67 +76,6 @@ export async function deleteAvailability(fd: FormData) {
   if (!parsed.ok) return;
   const db = await getDb();
   await db.delete(schema.hostAvailability).where(eq(schema.hostAvailability.id, parsed.data.id as number));
-  refresh();
-}
-
-/* ---------- events ---------- */
-const eventForm = z.object({
-  id: idField,
-  title: reqStr("Title"),
-  kind: z.enum(["game_night", "dnd", "party", "activity", "other"]),
-  startAt: localDateTime("Start"),
-  endAt: localDateTime("End"),
-  expectedHeadcount: optInt,
-  description: optStr,
-  visibility: z.enum(["public", "private"]),
-});
-
-export async function saveEvent(_prev: ActionState, fd: FormData): Promise<ActionState> {
-  await requireAdmin();
-  const parsed = parseForm(eventForm, fd);
-  if (!parsed.ok) return { error: parsed.error };
-  const { timezone } = await ensureSettings();
-  const startAt = parseLocalInput(parsed.data.startAt, timezone);
-  const endAt = parseLocalInput(parsed.data.endAt, timezone);
-  if (endAt <= startAt) return { error: "End must be after start." };
-  const gameIds = [formObject(fd).gameIds ?? []].flat().map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  const { id, ...rest } = parsed.data;
-  const values = { ...rest, startAt, endAt };
-  const db = await getDb();
-  let eventId = id;
-  if (eventId) {
-    await db.update(schema.events).set(values).where(eq(schema.events.id, eventId));
-  } else {
-    const [row] = await db.insert(schema.events).values({ ...values, status: "confirmed" }).returning({ id: schema.events.id });
-    eventId = row.id;
-  }
-  await db.delete(schema.eventGames).where(eq(schema.eventGames.eventId, eventId));
-  if (gameIds.length) await db.insert(schema.eventGames).values([...new Set(gameIds)].map((gameId) => ({ eventId: eventId as number, gameId })));
-  await syncCleaning();
-  refresh();
-  redirect("/events");
-}
-
-export async function setEventStatus(fd: FormData) {
-  await requireAdmin();
-  const parsed = parseForm(
-    z.object({ id: idField.refine((v) => v != null), status: z.enum(["proposed", "confirmed", "cancelled"]) }),
-    fd,
-  );
-  if (!parsed.ok) return;
-  const db = await getDb();
-  await db.update(schema.events).set({ status: parsed.data.status }).where(eq(schema.events.id, parsed.data.id as number));
-  await syncCleaning();
-  refresh();
-}
-
-export async function deleteEvent(fd: FormData) {
-  await requireAdmin();
-  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null) }), fd);
-  if (!parsed.ok) return;
-  const db = await getDb();
-  await db.delete(schema.events).where(eq(schema.events.id, parsed.data.id as number));
-  await syncCleaning();
   refresh();
 }
 

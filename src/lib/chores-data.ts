@@ -1,0 +1,83 @@
+import { asc, desc, eq } from "drizzle-orm";
+import { getDb, schema } from "@/db";
+import { guestConflict, nextDue, type Due, type DueState } from "./chores";
+import { ensureSettings } from "./data";
+import { dayKey, shiftDayKey } from "./time";
+
+export type ChoreRow = typeof schema.chores.$inferSelect;
+export type CompletionRow = typeof schema.choreCompletions.$inferSelect;
+
+export type TodoGroup = "overdue" | "today" | "week";
+export interface TodoItem {
+  key: string;
+  kind: "chore" | "cleaning";
+  id: number;
+  title: string;
+  area: string | null;
+  minutes: number | null;
+  assigneeId: number | null;
+  dueDay: string;
+  group: TodoGroup;
+  overdueDays: number;
+  conflict: { suggestedDay: string | null } | null;
+  /** only fixed-schedule chores can be skipped */
+  canSkip: boolean;
+  category: string | null;
+  urgent: boolean;
+}
+
+export interface ChoreState {
+  chore: ChoreRow;
+  completions: CompletionRow[];
+  due: Due;
+  conflict: { suggestedDay: string | null } | null;
+}
+
+/** Everything the chore screens need, computed once per request. */
+export async function loadChores(now: Date = new Date()) {
+  const db = await getDb();
+  const settings = await ensureSettings();
+  const tz = settings.timezone;
+  const [chores, completions, stays, tasks, rooms, users] = await Promise.all([
+    db.select().from(schema.chores).orderBy(asc(schema.chores.title)),
+    db.select().from(schema.choreCompletions).orderBy(desc(schema.choreCompletions.doneAt)),
+    db.select().from(schema.stays).where(eq(schema.stays.status, "approved")),
+    db.select().from(schema.cleaningTasks).where(eq(schema.cleaningTasks.status, "todo")).orderBy(asc(schema.cleaningTasks.dueAt)),
+    db.select().from(schema.rooms),
+    db.select().from(schema.users).orderBy(asc(schema.users.name)),
+  ]);
+  const today = dayKey(now, tz);
+  const weekEnd = shiftDayKey(today, 7);
+  const byChore = new Map<number, CompletionRow[]>();
+  for (const c of completions) byChore.set(c.choreId, [...(byChore.get(c.choreId) ?? []), c]);
+  const states: ChoreState[] = chores.map((chore) => {
+    const comps = byChore.get(chore.id) ?? [];
+    const due = nextDue(chore, comps, now, tz);
+    const g = guestConflict(chore, due.dueDay, stays, tz);
+    return { chore, completions: comps, due, conflict: g.conflict ? { suggestedDay: g.suggestedDay } : null };
+  });
+  const roomName = new Map(rooms.map((r) => [r.id, r.name]));
+  const items: TodoItem[] = [];
+  for (const s of states) {
+    if (!s.due.dueDay || s.due.state === "snoozed" || s.due.state === "inactive" || s.due.state === "done") continue;
+    if (s.due.dueDay > weekEnd) continue;
+    items.push({
+      key: `chore-${s.chore.id}`, kind: "chore", id: s.chore.id, title: s.chore.title, area: s.chore.area ?? (s.chore.roomId ? (roomName.get(s.chore.roomId) ?? null) : null),
+      minutes: s.chore.estimatedMinutes, assigneeId: s.chore.assigneeUserId, dueDay: s.due.dueDay, group: groupOf(s.due.state), overdueDays: s.due.overdueDays,
+      conflict: s.conflict, canSkip: s.chore.scheduleType === "fixed", category: s.chore.category, urgent: false,
+    });
+  }
+  for (const t of tasks) {
+    const day = dayKey(t.dueAt, tz);
+    if (day > weekEnd) continue;
+    items.push({
+      key: `task-${t.id}`, kind: "cleaning", id: t.id, title: t.title, area: t.roomId ? (roomName.get(t.roomId) ?? null) : null, minutes: null, assigneeId: null,
+      dueDay: day, group: day < today ? "overdue" : day === today ? "today" : "week", overdueDays: day < today ? Math.round((Date.parse(today) - Date.parse(day)) / 86400_000) : 0,
+      conflict: null, canSkip: false, category: "guest cleaning", urgent: t.urgent,
+    });
+  }
+  items.sort((a, b) => a.dueDay.localeCompare(b.dueDay) || Number(b.urgent) - Number(a.urgent) || a.title.localeCompare(b.title));
+  return { tz, today, weekEnd, chores, completions, states, items, rooms, users, admins: users.filter((u) => u.role === "admin" && !u.disabled), stays, settings };
+}
+
+const groupOf = (s: DueState): TodoGroup => (s === "overdue" ? "overdue" : s === "today" ? "today" : "week");

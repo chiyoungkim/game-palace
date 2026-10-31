@@ -1,0 +1,255 @@
+"use client";
+
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { saveChore } from "@/app/actions/chores";
+import { ActionForm, Submit } from "@/components/client";
+import { Check, Field, Hidden } from "@/components/ui";
+import { describeSchedule, type ChoreLike, type ChoreRecurrence, type IntervalUnit, type ScheduleType } from "@/lib/chores";
+
+const Ctx = createContext<{ openId: string | null; setOpenId: (id: string | null) => void }>({ openId: null, setOpenId: () => {} });
+
+export interface ChoreFormValues {
+  id?: number;
+  title: string;
+  description: string;
+  area: string;
+  roomId: number | null;
+  category: string;
+  assigneeUserId: number | null;
+  scheduleType: ScheduleType;
+  recurrence: ChoreRecurrence;
+  weekdays: number[];
+  intervalCount: number | null;
+  intervalUnit: IntervalUnit;
+  dayOfMonth: number | null;
+  weekOfMonth: number | null;
+  monthOfYear: number | null;
+  startDate: string;
+  dueDate: string;
+  activeMonths: number[];
+  estimatedMinutes: number | null;
+  avoidWhenGuests: boolean;
+  active: boolean;
+  notes: string;
+}
+
+export const blankChore: ChoreFormValues = {
+  title: "", description: "", area: "", roomId: null, category: "cleaning", assigneeUserId: null, scheduleType: "fixed", recurrence: "weekly",
+  weekdays: [6], intervalCount: null, intervalUnit: "days", dayOfMonth: null, weekOfMonth: 1, monthOfYear: null, startDate: "", dueDate: "",
+  activeMonths: [], estimatedMinutes: null, avoidWhenGuests: false, active: true, notes: "",
+};
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export interface ChoreCardItem {
+  id: string;
+  area: string;
+  /** Server-rendered collapsed content */
+  summary: ReactNode;
+  deleteForm?: ReactNode;
+  values: ChoreFormValues;
+}
+
+export interface FormOptions {
+  areas: string[];
+  rooms: { id: number; name: string }[];
+  admins: { id: number; name: string }[];
+}
+
+function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; options: FormOptions; cardId: string }) {
+  const { setOpenId } = useContext(Ctx);
+  const [v, setV] = useState(values);
+  const set = <K extends keyof ChoreFormValues>(k: K, val: ChoreFormValues[K]) => setV((p) => ({ ...p, [k]: val }));
+  const toggle = (k: "weekdays" | "activeMonths", n: number) => setV((p) => ({ ...p, [k]: p[k].includes(n) ? p[k].filter((x) => x !== n) : [...p[k], n] }));
+  const summary = useMemo(() => {
+    const like: ChoreLike = {
+      scheduleType: v.scheduleType, recurrence: v.scheduleType === "fixed" ? v.recurrence : null, weekdays: v.weekdays, intervalCount: v.intervalCount,
+      intervalUnit: v.scheduleType === "after_completion" ? v.intervalUnit : null, dayOfMonth: v.dayOfMonth, weekOfMonth: v.weekOfMonth, monthOfYear: v.monthOfYear,
+      startDate: v.startDate || null, dueDate: v.dueDate || null, activeMonths: v.activeMonths, active: true, snoozedUntil: null, createdAt: new Date(),
+    };
+    return describeSchedule(like);
+  }, [v]);
+  const r = v.recurrence;
+  return (
+    <ActionForm action={saveChore} className="space-y-4" onSuccess={() => setOpenId(null)} aria-label={v.id ? `Edit ${values.title}` : "Add chore"} data-card={cardId}>
+      {v.id && <Hidden name="id" value={v.id} />}
+      <Field label="What needs doing?"><input name="title" className="input" required value={v.title} onChange={(e) => set("title", e.target.value)} placeholder="Change HVAC filter" /></Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Area" hint="Pick an existing one or type a new one.">
+          <input name="area" list="chore-areas" className="input" value={v.area} onChange={(e) => set("area", e.target.value)} placeholder="Kitchen, Yard, Basement…" />
+          <datalist id="chore-areas">{options.areas.map((a) => <option key={a} value={a} />)}</datalist>
+        </Field>
+        <Field label="Category">
+          <select name="category" className="input" value={v.category} onChange={(e) => set("category", e.target.value)}>
+            <option value="cleaning">Cleaning</option><option value="maintenance">Maintenance</option><option value="seasonal">Seasonal</option><option value="yard">Yard</option><option value="other">Other</option>
+          </select>
+        </Field>
+        <Field label="Who">
+          <select name="assigneeUserId" className="input" value={v.assigneeUserId ?? ""} onChange={(e) => set("assigneeUserId", e.target.value ? Number(e.target.value) : null)}>
+            <option value="">Anyone</option>
+            {options.admins.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Room (optional)">
+          <select name="roomId" className="input" value={v.roomId ?? ""} onChange={(e) => set("roomId", e.target.value ? Number(e.target.value) : null)}>
+            <option value="">None</option>
+            {options.rooms.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Takes about (minutes)"><input type="number" min={1} name="estimatedMinutes" className="input" value={v.estimatedMinutes ?? ""} onChange={(e) => set("estimatedMinutes", e.target.value ? Number(e.target.value) : null)} /></Field>
+      </div>
+
+      <fieldset className="space-y-3 rounded-lg border border-line bg-cream/50 p-3">
+        <legend className="label px-1">When</legend>
+        <div className="space-y-1">
+          {([["fixed", "On a schedule (e.g. every Saturday)"], ["after_completion", "A set time after it was last done"], ["one_off", "Just once"]] as const).map(([val, label]) => (
+            <label key={val} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+              <input type="radio" name="scheduleType" value={val} checked={v.scheduleType === val} onChange={() => set("scheduleType", val)} className="size-4 accent-brand" /> {label}
+            </label>
+          ))}
+        </div>
+        {v.scheduleType === "fixed" && (
+          <div className="space-y-3">
+            <Field label="Repeats">
+              <select name="recurrence" className="input" value={r} onChange={(e) => set("recurrence", e.target.value as ChoreRecurrence)}>
+                <option value="daily">Every day</option><option value="weekly">Every week on…</option><option value="every_n_weeks">Every few weeks</option>
+                <option value="monthly_by_date">Monthly on a date</option><option value="monthly_by_weekday">Monthly on a weekday (e.g. 2nd Saturday)</option>
+                <option value="every_n_months">Every few months</option><option value="yearly">Once a year</option>
+              </select>
+            </Field>
+            {r === "weekly" && (
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Days of the week">
+                {DAYS.map((d, i) => (
+                  <label key={d} className={`flex size-10 cursor-pointer items-center justify-center rounded-lg border text-sm ${v.weekdays.includes(i) ? "border-brand bg-brand text-white" : "border-line bg-white"}`}>
+                    <input type="checkbox" name="weekdays" value={i} checked={v.weekdays.includes(i)} onChange={() => toggle("weekdays", i)} className="sr-only" />{d}
+                  </label>
+                ))}
+              </div>
+            )}
+            {(r === "every_n_weeks" || r === "every_n_months") && (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={r === "every_n_weeks" ? "Every how many weeks?" : "Every how many months?"}><input type="number" min={1} name="intervalCount" className="input" required value={v.intervalCount ?? ""} onChange={(e) => set("intervalCount", e.target.value ? Number(e.target.value) : null)} /></Field>
+                <Field label="Starting from"><input type="date" name="startDate" className="input" value={v.startDate} onChange={(e) => set("startDate", e.target.value)} /></Field>
+              </div>
+            )}
+            {(r === "every_n_weeks" || r === "monthly_by_weekday") && (
+              <Field label="On">
+                <select name="weekdays" className="input" value={v.weekdays[0] ?? 6} onChange={(e) => set("weekdays", [Number(e.target.value)])}>
+                  {DAY_FULL.map((d, i) => <option key={d} value={i}>{d}</option>)}
+                </select>
+              </Field>
+            )}
+            {r === "monthly_by_weekday" && (
+              <Field label="Which one?">
+                <select name="weekOfMonth" className="input" value={v.weekOfMonth ?? 1} onChange={(e) => set("weekOfMonth", Number(e.target.value))}>
+                  <option value={1}>1st</option><option value={2}>2nd</option><option value={3}>3rd</option><option value={4}>4th</option><option value={5}>Last</option>
+                </select>
+              </Field>
+            )}
+            {(r === "monthly_by_date" || r === "yearly") && (
+              <div className="grid grid-cols-2 gap-3">
+                {r === "yearly" && (
+                  <Field label="Month">
+                    <select name="monthOfYear" className="input" value={v.monthOfYear ?? 1} onChange={(e) => set("monthOfYear", Number(e.target.value))}>
+                      {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+                    </select>
+                  </Field>
+                )}
+                <Field label="Day of the month" hint={r === "monthly_by_date" ? "31 means the last day of shorter months." : undefined}><input type="number" min={1} max={31} name="dayOfMonth" className="input" required value={v.dayOfMonth ?? ""} onChange={(e) => set("dayOfMonth", e.target.value ? Number(e.target.value) : null)} /></Field>
+              </div>
+            )}
+          </div>
+        )}
+        {v.scheduleType === "after_completion" && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Every"><input type="number" min={1} name="intervalCount" className="input" required value={v.intervalCount ?? ""} onChange={(e) => set("intervalCount", e.target.value ? Number(e.target.value) : null)} /></Field>
+            <Field label="Unit">
+              <select name="intervalUnit" className="input" value={v.intervalUnit} onChange={(e) => set("intervalUnit", e.target.value as IntervalUnit)}>
+                <option value="days">days</option><option value="weeks">weeks</option><option value="months">months</option>
+              </select>
+            </Field>
+          </div>
+        )}
+        {v.scheduleType === "one_off" && <Field label="Due on"><input type="date" name="dueDate" className="input" required value={v.dueDate} onChange={(e) => set("dueDate", e.target.value)} /></Field>}
+        {v.scheduleType !== "one_off" && (
+          <details open={v.activeMonths.length > 0}>
+            <summary className="cursor-pointer text-sm text-brand">Only some months of the year</summary>
+            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Active months">
+              {MONTHS.map((m, i) => (
+                <label key={m} className={`flex h-9 min-w-12 cursor-pointer items-center justify-center rounded-lg border px-2 text-sm ${v.activeMonths.includes(i + 1) ? "border-brand bg-brand text-white" : "border-line bg-white"}`}>
+                  <input type="checkbox" name="activeMonths" value={i + 1} checked={v.activeMonths.includes(i + 1)} onChange={() => toggle("activeMonths", i + 1)} className="sr-only" />{m}
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
+        <p className="text-sm font-medium text-walnut" data-testid="chore-schedule-summary">{summary}</p>
+      </fieldset>
+
+      <Field label="Notes"><textarea name="notes" rows={2} className="input" value={v.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Filter size, where the supplies are…" /></Field>
+      <input type="hidden" name="description" value={v.description} />
+      <div className="flex flex-wrap gap-x-6">
+        <Check name="avoidWhenGuests" label="Avoid when guests are staying" defaultChecked={v.avoidWhenGuests} />
+        <Check name="active" label="Active" defaultChecked={v.active} />
+      </div>
+      <div className="flex gap-2">
+        <Submit className="btn btn-primary btn-sm">{v.id ? "Save" : "Add chore"}</Submit>
+        <button type="button" className="btn btn-sm" onClick={() => setOpenId(null)}>Cancel</button>
+      </div>
+    </ActionForm>
+  );
+}
+
+/** Compact collapsed chore cards grouped by area; Edit expands in place (one at a time); "+ Add chore" opens a new card first. */
+export function ChoresAll({ items, options }: { items: ChoreCardItem[]; options: FormOptions }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const groups = useMemo(() => {
+    const m = new Map<string, ChoreCardItem[]>();
+    for (const it of items) m.set(it.area, [...(m.get(it.area) ?? []), it]);
+    return [...m.entries()].sort(([a], [b]) => (a === "No area" ? 1 : b === "No area" ? -1 : a.localeCompare(b)));
+  }, [items]);
+  return (
+    <Ctx.Provider value={{ openId, setOpenId }}>
+      <div className="mb-3">
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => setOpenId("new")} disabled={openId === "new"}>+ Add chore</button>
+      </div>
+      {openId === "new" && (
+        <div className="card mb-4 p-3 sm:p-4" data-testid="chore-card-new">
+          <h2 className="mb-3 text-base font-semibold text-walnut">New chore</h2>
+          <ChoreForm key="new" values={blankChore} options={options} cardId="new" />
+        </div>
+      )}
+      {items.length === 0 && openId !== "new" && <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-muted">No chores yet. Add the first one.</p>}
+      <div className="space-y-5">
+        {groups.map(([area, list]) => (
+          <section key={area} aria-label={area}>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-muted">{area}</h2>
+            <ul className="space-y-2">
+              {list.map((it) => {
+                const open = openId === it.id;
+                return (
+                  <li key={it.id} className="card p-3 sm:p-4" data-testid="chore-card" data-open={open}>
+                    {open ? (
+                      <>
+                        <h3 className="mb-3 text-base font-semibold text-walnut">Edit {it.values.title}</h3>
+                        <ChoreForm values={it.values} options={options} cardId={it.id} />
+                        {it.deleteForm && <div className="mt-3 border-t border-line pt-3">{it.deleteForm}</div>}
+                      </>
+                    ) : (
+                      <div className="flex items-start gap-2">
+                        <div className="min-w-0 flex-1">{it.summary}</div>
+                        <button type="button" className="btn btn-sm shrink-0" onClick={() => setOpenId(it.id)} aria-label={`Edit ${it.values.title}`}>Edit</button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </Ctx.Provider>
+  );
+}

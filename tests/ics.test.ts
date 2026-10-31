@@ -26,4 +26,9 @@ describe("ics", () => {
     const line = "SUMMARY:" + "🛏".repeat(40);
     expect(foldLine(line).replace(/\r\n /g, "")).toBe(line);
   });
+  it("writes all-day events with VALUE=DATE and an exclusive end", () => {
+    const out = buildIcs([{ uid: "chore-1-2026-11-07", summary: "🧹 Vacuum", start: new Date("2026-11-07T00:00:00Z"), end: new Date("2026-11-07T00:00:00Z"), allDay: { startDay: "2026-11-07", endDay: "2026-11-08" } }], { name: "P", timezone: "UTC" });
+    expect(out).toContain("DTSTART;VALUE=DATE:20261107\r\n");
+    expect(out).toContain("DTEND;VALUE=DATE:20261108\r\n");
+  });
 });

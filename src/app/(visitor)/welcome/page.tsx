@@ -3,7 +3,8 @@ import { BggCredit, Bookshelf, playersLabel } from "@/components/Bookshelf";
 import { GameBox } from "@/components/GameBox";
 import { PalaceCalendar } from "@/components/PalaceCalendar";
 import { requireUserPage } from "@/lib/authz";
-import { loadPalaceInput } from "@/lib/palace-data";
+import { loadPalaceInput, monthRange } from "@/lib/palace-data";
+import { ensureSettings } from "@/lib/data";
 import { buildVisitorView } from "@/lib/visitor";
 import { dayKey } from "@/lib/time";
 
@@ -13,10 +14,11 @@ export const metadata = { title: "Welcome · Game Palace" };
 export default async function Welcome({ searchParams }: { searchParams: Promise<{ view?: string; m?: string; game?: string }> }) {
   const user = await requireUserPage();
   const sp = await searchParams;
-  const { input, games } = await loadPalaceInput();
-  const data = buildVisitorView({ ...input, games });
-  const today = dayKey(new Date(), input.tz);
+  const tz = (await ensureSettings()).timezone;
+  const today = dayKey(new Date(), tz);
   const month = sp.m && /^\d{4}-\d{2}$/.test(sp.m) ? sp.m : today.slice(0, 7);
+  const { input, games } = await loadPalaceInput(monthRange(month, tz));
+  const data = buildVisitorView({ ...input, games });
   const view = sp.view === "agenda" ? "agenda" : "month";
   const selected = sp.game ? data.games.find((g) => g.id === Number(sp.game)) : undefined;
   const sorted = [...data.games].sort((a, b) => a.name.localeCompare(b.name));

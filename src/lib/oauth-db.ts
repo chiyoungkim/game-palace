@@ -14,7 +14,7 @@ export function googleClient(): Google {
 const toRecord = (r: typeof schema.users.$inferSelect): AccountRecord => ({
   id: r.id,
   name: r.name,
-  email: r.email,
+  email: r.email ?? "",
   role: r.role,
   disabled: r.disabled,
 });

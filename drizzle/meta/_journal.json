@@ -15,6 +15,20 @@
       "when": 1793422845084,
       "tag": "0001_chubby_moonstone",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793426526727,
+      "tag": "0002_giant_valkyrie",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793427376530,
+      "tag": "0003_chores",
+      "breakpoints": true
     }
   ]
 }
