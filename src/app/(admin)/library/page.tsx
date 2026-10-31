@@ -1,0 +1,180 @@
+import { requireAdminPage } from "@/lib/authz";
+import Link from "next/link";
+import { asc } from "drizzle-orm";
+import { createGameRequest } from "@/app/actions/library";
+import { ActionForm, Submit } from "@/components/client";
+import { GameBox } from "@/components/GameBox";
+import { FillBgg } from "@/components/FillBgg";
+import { BggCredit, Bookshelf, playersLabel } from "@/components/Bookshelf";
+import { Badge, Empty, Field, Hidden, LinkButton, PageHeader } from "@/components/ui";
+import { getDb, schema } from "@/db";
+import { guestLabel, loadHouse } from "@/lib/data";
+import { fmtDay } from "@/lib/format";
+
+export const maxDuration = 60;
+
+type SP = { players?: string; time?: string; tag?: string; q?: string; kind?: string; game?: string };
+
+export default async function LibraryPage({ searchParams }: { searchParams: Promise<SP> }) {
+  await requireAdminPage();
+  const sp = await searchParams;
+  const db = await getDb();
+  const house = await loadHouse();
+  const tz = house.settings.timezone;
+  const all = await db.select().from(schema.games).orderBy(asc(schema.games.name));
+  const requests = await db.select().from(schema.gameRequests);
+  const tags = [...new Set(all.flatMap((g) => g.tags))].sort();
+
+  const players = sp.players ? Number(sp.players) : null;
+  const time = sp.time ? Number(sp.time) : null;
+  const q = sp.q?.trim().toLowerCase();
+  const games = all.filter(
+    (g) =>
+      (!players || ((g.minPlayers ?? 1) <= players && (g.maxPlayers ?? 99) >= players)) &&
+      (!time || (g.playTimeMinutes ?? 0) <= time) &&
+      (!sp.tag || g.tags.includes(sp.tag)) &&
+      (!sp.kind || g.kind === sp.kind) &&
+      (!q || g.name.toLowerCase().includes(q)),
+  );
+  const selected = sp.game ? all.find((g) => g.id === Number(sp.game)) : undefined;
+  const history = selected ? requests.filter((r) => r.gameId === selected.id).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) : [];
+  const stays = house.stays.filter((s) => (s.status === "approved" || s.status === "requested") && s.departAt > new Date());
+  const keep = (over: Partial<SP>) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...sp, ...over })) if (v) p.set(k, v);
+    return `/library?${p.toString()}`;
+  };
+  const pendingCount = requests.filter((r) => r.status === "pending").length;
+
+  return (
+    <>
+      <PageHeader
+        title="Game library"
+        subtitle={`${all.length} games on the shelves`}
+        actions={
+          <>
+            <Link className="btn" href="/library/requests">Requests{pendingCount ? ` (${pendingCount})` : ""}</Link>
+            {process.env.BGG_API_TOKEN && <FillBgg />}
+            <Link className="btn" href="/library/import">Import</Link>
+            <LinkButton primary href="/library/new">+ Add game</LinkButton>
+          </>
+        }
+      />
+
+      <form className="card mb-4 grid grid-cols-2 gap-3 p-3 sm:grid-cols-6" action="/library" role="search">
+        <Field label="Search" className="col-span-2"><input name="q" defaultValue={sp.q} className="input" placeholder="Name" /></Field>
+        <Field label="Players"><input name="players" type="number" min={1} defaultValue={sp.players} className="input" placeholder="e.g. 4" /></Field>
+        <Field label="Max minutes"><input name="time" type="number" min={5} step={5} defaultValue={sp.time} className="input" placeholder="e.g. 60" /></Field>
+        <Field label="Tag">
+          <select name="tag" defaultValue={sp.tag ?? ""} className="input">
+            <option value="">Any</option>
+            {tags.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </Field>
+        <div className="flex items-end gap-2">
+          <button className="btn btn-primary">Filter</button>
+          <Link className="btn" href="/library">Clear</Link>
+        </div>
+      </form>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        {selected && (
+          <aside className="card order-first p-4 sm:p-5 lg:order-last lg:self-start" aria-label={`${selected.name} details`} data-testid="game-panel">
+            <div className="flex gap-4">
+              <div className="w-24 shrink-0 sm:w-28">
+                <GameBox name={selected.name} kind={selected.kind} imageUrl={selected.imageUrl} players={playersLabel(selected)} />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-xl font-semibold text-walnut">{selected.name}</h2>
+                <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
+                  {playersLabel(selected) && <span className="badge bg-muted/15 text-muted">👥 {playersLabel(selected)}</span>}
+                  {selected.playTimeMinutes && <span className="badge bg-muted/15 text-muted">⏱ {selected.playTimeMinutes} min</span>}
+                  {selected.complexity && <span className="badge bg-muted/15 text-muted">🧠 {selected.complexity}/5</span>}
+                  {!selected.available && <Badge tone="low">unavailable</Badge>}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1">{selected.tags.map((t) => <span key={t} className="badge bg-brand/10 text-brand">{t}</span>)}</div>
+              </div>
+            </div>
+            {selected.description && <p className="mt-3 text-sm">{selected.description}</p>}
+            <p className="mt-2 text-xs text-muted">
+              {selected.location ? `📍 ${selected.location}` : ""}{selected.conditionNotes ? ` · ${selected.conditionNotes}` : ""}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Link className="btn btn-sm" href={`/library/${selected.id}/edit`}>Edit game</Link>
+              <Link className="btn btn-sm" href={keep({ game: undefined })}>Close</Link>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              <details className="rounded-lg border border-line p-3">
+                <summary className="cursor-pointer text-sm font-semibold">Suggest as an activity</summary>
+                <ActionForm action={createGameRequest} className="mt-3 space-y-3" resetOnSuccess>
+                  <Hidden name="gameId" value={selected.id} />
+                  <Hidden name="kind" value="suggest" />
+                  <Field label="On behalf of">
+                    <select name="requestedById" className="input" defaultValue={house.users.find((u) => u.role === "admin")?.id ?? ""}>
+                      {house.users.map((u) => <option key={u.id} value={u.id}>{u.name}{u.role === "admin" ? " (admin)" : ""}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Note"><input name="note" className="input" placeholder="Saturday afternoon?" /></Field>
+                  <Submit className="btn btn-primary btn-sm">Add suggestion</Submit>
+                </ActionForm>
+              </details>
+              <details className="rounded-lg border border-line p-3">
+                <summary className="cursor-pointer text-sm font-semibold">Reserve for…</summary>
+                <ActionForm action={createGameRequest} className="mt-3 space-y-3" resetOnSuccess>
+                  <Hidden name="gameId" value={selected.id} />
+                  <Hidden name="kind" value="reserve" />
+                  <Field label="On behalf of">
+                    <select name="requestedById" className="input" defaultValue={house.users.find((u) => u.role === "admin")?.id ?? ""}>
+                      {house.users.map((u) => <option key={u.id} value={u.id}>{u.name}{u.role === "admin" ? " (admin)" : ""}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Date"><input type="date" name="forDate" className="input" /></Field>
+                  <Field label="…or a stay" hint="Uses the arrival day if no date is set.">
+                    <select name="stayId" className="input" defaultValue="">
+                      <option value="">No stay</option>
+                      {stays.map((s) => <option key={s.id} value={s.id}>{guestLabel(s, house.userById)} · {fmtDay(s.arriveAt, tz)}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Event">
+                    <select name="eventId" className="input" defaultValue="">
+                      <option value="">No event</option>
+                      {house.events.filter((e) => e.status !== "cancelled").map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Note"><input name="note" className="input" /></Field>
+                  <Submit className="btn btn-primary btn-sm">Request reservation</Submit>
+                </ActionForm>
+              </details>
+            </div>
+
+            <h3 className="mt-5 text-sm font-semibold uppercase tracking-wide text-muted">Request history</h3>
+            {history.length === 0 ? (
+              <p className="mt-1 text-sm text-muted">No requests yet.</p>
+            ) : (
+              <ul className="mt-1 divide-y divide-line text-sm">
+                {history.map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                    <span>{r.kind === "reserve" ? "Reserve" : "Suggest"}{r.forDate ? ` · ${r.forDate}` : ""} · {house.userById.get(r.requestedById)?.name}</span>
+                    <Badge tone={r.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </aside>
+        )}
+
+        <div className={selected ? "lg:col-span-2" : "lg:col-span-3"}>
+          {games.length === 0 ? (
+            <Empty>No games match. {all.length === 0 ? "Add your first game!" : "Try clearing the filters."}</Empty>
+          ) : (
+            <>
+              <Bookshelf games={games} hrefFor={(id) => keep({ game: String(id) })} selectedId={selected?.id} />
+              {all.some((g) => g.bggId != null) && <BggCredit />}
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

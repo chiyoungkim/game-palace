@@ -1,0 +1,9 @@
+node_modules
+.next
+.pglite
+.env
+.env.local
+screenshots
+public/uploads
+next-env.d.ts
+*.tsbuildinfo

@@ -1,0 +1,172 @@
+"use server";
+
+import { and, eq, or } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { getDb, schema } from "@/db";
+import { adminEmailsFromEnv, checkUserChange, isAdminEmail, type UserChange } from "@/lib/roles";
+import { checkbox, idField, optStr, parseForm, reqStr, requireAdmin, reqInt, type ActionState } from "@/lib/forms";
+
+const personForm = z.object({
+  id: idField,
+  name: reqStr("Name"),
+  email: reqStr("Email").pipe(z.email("Enter a valid email address")),
+  role: z.enum(["admin", "visitor"]).default("visitor"),
+  phone: optStr,
+  partnerUserId: idField,
+  hasDog: checkbox,
+  dogNotes: optStr,
+  petAllergy: checkbox,
+  notes: optStr,
+});
+
+/** Creates (invites) or edits a person. The email is the sign-in key, so adding a person is how you invite them. */
+export async function savePerson(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const parsed = parseForm(personForm, fd);
+  if (!parsed.ok) return { error: parsed.error };
+  const d = parsed.data;
+  const email = d.email.toLowerCase();
+  const db = await getDb();
+  const dup = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, email));
+  if (dup.some((r) => r.id !== d.id)) return { error: "Someone with that email already exists." };
+  if (d.id && d.partnerUserId === d.id) return { error: "A person cannot be their own partner." };
+
+  const values = {
+    name: d.name,
+    email,
+    phone: d.phone,
+    partnerUserId: d.partnerUserId,
+    hasDog: d.hasDog,
+    dogNotes: d.dogNotes,
+    petAllergy: d.petAllergy,
+    notes: d.notes,
+  };
+  let id = d.id;
+  if (id) {
+    const all = await db.select().from(schema.users);
+    const prev = all.find((u) => u.id === id);
+    if (!prev) return { error: "Person not found." };
+    if (prev.email !== email && isAdminEmail(prev.email, adminEmailsFromEnv())) {
+      return { error: "This account is listed in ADMIN_EMAILS; change the env var before changing its email." };
+    }
+    await db.update(schema.users).set(values).where(eq(schema.users.id, id));
+    if (prev.partnerUserId && prev.partnerUserId !== d.partnerUserId) {
+      await db.update(schema.users).set({ partnerUserId: null }).where(and(eq(schema.users.id, prev.partnerUserId), eq(schema.users.partnerUserId, id)));
+    }
+  } else {
+    const [row] = await db.insert(schema.users).values({ ...values, role: isAdminEmail(email, adminEmailsFromEnv()) ? "admin" : d.role }).returning({ id: schema.users.id });
+    id = row.id;
+  }
+  if (d.partnerUserId) {
+    await db.update(schema.users).set({ partnerUserId: id }).where(eq(schema.users.id, d.partnerUserId));
+  }
+  revalidatePath("/", "layout");
+  redirect("/people");
+}
+
+async function guarded(id: number, change: UserChange): Promise<ActionState> {
+  const db = await getDb();
+  const all = await db.select().from(schema.users);
+  const check = checkUserChange(all, id, change, adminEmailsFromEnv());
+  if (!check.ok) return { error: check.error };
+  if ("role" in change) await db.update(schema.users).set({ role: change.role }).where(eq(schema.users.id, id));
+  else if ("disabled" in change) await db.update(schema.users).set({ disabled: change.disabled }).where(eq(schema.users.id, id));
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+export async function setPersonRole(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), role: z.enum(["admin", "visitor"]) }), fd);
+  if (!parsed.ok) return { error: parsed.error };
+  return guarded(parsed.data.id as number, { role: parsed.data.role });
+}
+
+export async function setPersonDisabled(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), disabled: checkbox }), fd);
+  if (!parsed.ok) return { error: parsed.error };
+  return guarded(parsed.data.id as number, { disabled: parsed.data.disabled });
+}
+
+export async function deletePerson(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null) }), fd);
+  if (!parsed.ok) return { error: parsed.error };
+  const id = parsed.data.id as number;
+  const db = await getDb();
+  const all = await db.select().from(schema.users);
+  const check = checkUserChange(all, id, { remove: true }, adminEmailsFromEnv());
+  if (!check.ok) return { error: check.error };
+  const used = await db
+    .select({ id: schema.stays.id })
+    .from(schema.stays)
+    .where(or(eq(schema.stays.guestId, id), eq(schema.stays.partnerGuestId, id)))
+    .limit(1);
+  if (used.length) return { error: "This person has stays on record. Disable them instead of deleting." };
+  const reqs = await db.select({ id: schema.gameRequests.id }).from(schema.gameRequests).where(eq(schema.gameRequests.requestedById, id)).limit(1);
+  if (reqs.length) return { error: "This person has game requests on record. Disable them instead of deleting." };
+  await db.update(schema.users).set({ partnerUserId: null }).where(eq(schema.users.partnerUserId, id));
+  await db.delete(schema.users).where(eq(schema.users.id, id));
+  revalidatePath("/", "layout");
+  redirect("/people");
+}
+
+const roomForm = z.object({
+  id: idField,
+  name: reqStr("Name"),
+  sleeps: reqInt("Sleeps", 1),
+  bedDescription: optStr,
+  bathroom: optStr,
+  dogFriendly: checkbox,
+  notes: optStr,
+  active: checkbox,
+});
+
+export async function saveRoom(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const parsed = parseForm(roomForm, fd);
+  if (!parsed.ok) return { error: parsed.error };
+  const { id, ...values } = parsed.data;
+  const db = await getDb();
+  if (id) {
+    await db.update(schema.rooms).set(values).where(eq(schema.rooms.id, id));
+  } else {
+    const all = await db.select({ s: schema.rooms.sortOrder }).from(schema.rooms);
+    const next = all.reduce((m, r) => Math.max(m, r.s), 0) + 1;
+    await db.insert(schema.rooms).values({ ...values, sortOrder: next });
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Room saved." };
+}
+
+export async function moveRoom(fd: FormData) {
+  await requireAdmin();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), dir: z.enum(["up", "down"]) }), fd);
+  if (!parsed.ok) return;
+  const db = await getDb();
+  const rooms = await db.select().from(schema.rooms);
+  rooms.sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+  const i = rooms.findIndex((r) => r.id === parsed.data.id);
+  const j = parsed.data.dir === "up" ? i - 1 : i + 1;
+  if (i < 0 || j < 0 || j >= rooms.length) return;
+  [rooms[i], rooms[j]] = [rooms[j], rooms[i]];
+  for (let k = 0; k < rooms.length; k++) {
+    if (rooms[k].sortOrder !== k + 1) await db.update(schema.rooms).set({ sortOrder: k + 1 }).where(eq(schema.rooms.id, rooms[k].id));
+  }
+  revalidatePath("/", "layout");
+}
+
+export async function deleteRoom(fd: FormData) {
+  await requireAdmin();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null) }), fd);
+  if (!parsed.ok) return;
+  const id = parsed.data.id as number;
+  const db = await getDb();
+  const used = await db.select({ id: schema.stays.id }).from(schema.stays).where(eq(schema.stays.roomId, id)).limit(1);
+  if (used.length) return; // UI only offers delete for unused rooms; otherwise archive
+  await db.delete(schema.rooms).where(eq(schema.rooms.id, id));
+  revalidatePath("/", "layout");
+}

@@ -1,0 +1,138 @@
+import "dotenv/config";
+import { sql } from "drizzle-orm";
+import { getDb, schema } from "../src/db";
+import { ensureSettings } from "../src/lib/data";
+import { syncCleaning } from "../src/lib/sync";
+import { dayKey, parseLocalInput, shiftDayKey } from "../src/lib/time";
+
+async function main() {
+  const force = process.argv.includes("--force");
+  const db = await getDb();
+  const existing = await db.select({ id: schema.users.id }).from(schema.users).limit(1);
+  if (existing.length && !force) {
+    console.log("Database already has data. Re-run with `npm run db:seed -- --force` to wipe and reseed.");
+    return;
+  }
+  if (force) {
+    await db.execute(
+      sql`TRUNCATE game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
+    );
+  }
+
+  const settings = await ensureSettings();
+  const tz = settings.timezone;
+  const today = dayKey(new Date(), tz);
+  const at = (days: number, hhmm: string) => parseLocalInput(`${shiftDayKey(today, days)}T${hhmm}`, tz);
+
+  const [chiyoung, fiancee] = await db
+    .insert(schema.users)
+    .values([
+      { name: "Chiyoung", email: "chiyoung@example.com", role: "admin" },
+      { name: "Fiancée", email: "fiancee@example.com", role: "admin" },
+    ])
+    .returning();
+  await db.update(schema.users).set({ partnerUserId: fiancee.id }).where(sql`id = ${chiyoung.id}`);
+  await db.update(schema.users).set({ partnerUserId: chiyoung.id }).where(sql`id = ${fiancee.id}`);
+
+  const [alex, jordan, sam, riley, morgan] = await db
+    .insert(schema.users)
+    .values([
+      { name: "Alex Rivera", email: "alex@example.com", phone: "555-0101" },
+      { name: "Jordan Lee", email: "jordan@example.com", phone: "555-0102" },
+      { name: "Sam Okafor", email: "sam@example.com", hasDog: true, dogNotes: "Biscuit, 40lb beagle mix, friendly, crate-trained" },
+      { name: "Riley Chen", email: "riley@example.com", petAllergy: true, notes: "Severe cat/dog dander allergy" },
+      { name: "Morgan Patel", email: "morgan@example.com", notes: "Vegetarian" },
+    ])
+    .returning();
+  await db.update(schema.users).set({ partnerUserId: jordan.id }).where(sql`id = ${alex.id}`);
+  await db.update(schema.users).set({ partnerUserId: alex.id }).where(sql`id = ${jordan.id}`);
+
+  const [den, loft, nook, garden] = await db
+    .insert(schema.rooms)
+    .values([
+      { name: "The Dragon's Den", sleeps: 2, bedDescription: "Queen bed", bathroom: "Private en-suite", dogFriendly: false, sortOrder: 1 },
+      { name: "Library Loft", sleeps: 2, bedDescription: "Queen bed + reading nook", bathroom: "Shared hall bath", dogFriendly: false, sortOrder: 2 },
+      { name: "Rogue's Nook", sleeps: 1, bedDescription: "Twin bed", bathroom: "Shared hall bath", dogFriendly: false, sortOrder: 3 },
+      { name: "Garden Suite", sleeps: 3, bedDescription: "Queen + daybed", bathroom: "Private bath", dogFriendly: true, notes: "Ground floor, opens to the yard", sortOrder: 4 },
+    ])
+    .returning();
+
+  const [wingspan, catan, codenames, pandemic, ttr, azul, dominion, cascadia, commander, mariokart] = await db
+    .insert(schema.games)
+    .values([
+      { name: "Wingspan", kind: "board", minPlayers: 1, maxPlayers: 5, playTimeMinutes: 70, complexity: 3, tags: ["engine-building", "relaxing", "solo"], description: "Attract birds to your wildlife preserve. Gorgeous and calm.", location: "Living room, shelf 1" },
+      { name: "Catan", kind: "board", minPlayers: 3, maxPlayers: 4, playTimeMinutes: 90, complexity: 2, tags: ["trading", "classic"], description: "Trade, build and settle the island.", location: "Living room, shelf 1" },
+      { name: "Codenames", kind: "board", minPlayers: 4, maxPlayers: 8, playTimeMinutes: 20, complexity: 1, tags: ["party", "teams", "word"], description: "Two rival spymasters, one grid of words.", location: "Living room, shelf 2" },
+      { name: "Pandemic", kind: "board", minPlayers: 2, maxPlayers: 4, playTimeMinutes: 45, complexity: 3, tags: ["co-op", "strategy"], description: "Race to cure four diseases together.", location: "Living room, shelf 2" },
+      { name: "Ticket to Ride", kind: "board", minPlayers: 2, maxPlayers: 5, playTimeMinutes: 60, complexity: 2, tags: ["family", "route-building"], location: "Living room, shelf 2" },
+      { name: "Azul", kind: "board", minPlayers: 2, maxPlayers: 4, playTimeMinutes: 40, complexity: 2, tags: ["abstract", "relaxing"], location: "Den, shelf 1", conditionNotes: "Box corner dented" },
+      { name: "Dominion", kind: "board", minPlayers: 2, maxPlayers: 4, playTimeMinutes: 30, complexity: 3, tags: ["deck-building", "strategy"], location: "Den, shelf 1" },
+      { name: "Cascadia", kind: "board", minPlayers: 1, maxPlayers: 4, playTimeMinutes: 45, complexity: 2, tags: ["puzzle", "relaxing", "solo"], location: "Den, shelf 1" },
+      { name: "Commander: Dragon's Hoard", kind: "mtg_deck", minPlayers: 3, maxPlayers: 4, playTimeMinutes: 120, complexity: 4, tags: ["magic", "multiplayer"], description: "Precon-plus Commander deck, lends well to new players.", location: "Game cabinet" },
+      { name: "Mario Kart 8", kind: "video", minPlayers: 1, maxPlayers: 4, playTimeMinutes: 30, complexity: 1, tags: ["party", "video"], location: "TV console" },
+    ])
+    .returning();
+
+  const stayRows = await db
+    .insert(schema.stays)
+    .values([
+      // here now: Alex & Jordan in the Loft
+      { guestId: alex.id, partnerGuestId: jordan.id, roomId: loft.id, arriveAt: at(-2, "15:00"), departAt: at(2, "11:00"), status: "approved", decidedAt: new Date(), guestNotes: "Excited for Wingspan!", source: "host" },
+      // tight turnover: Morgan arrives 2h after Alex & Jordan leave the Loft
+      { guestId: morgan.id, roomId: loft.id, arriveAt: at(2, "13:00"), departAt: at(4, "11:00"), status: "approved", decidedAt: new Date(), visibility: "private", dietaryNotes: "Vegetarian", source: "host" },
+      // Sam + dog in the dog-friendly Garden Suite
+      { guestId: sam.id, roomId: garden.id, arriveAt: at(3, "17:00"), departAt: at(5, "11:00"), status: "approved", decidedAt: new Date(), bringingDog: true, dogCount: 1, pickupNeeded: true, pickupDetails: "Train station 4:45pm", source: "host" },
+      // Requested: pet-allergic Riley overlaps Sam's dog
+      { guestId: riley.id, roomId: nook.id, arriveAt: at(4, "15:00"), departAt: at(7, "11:00"), status: "requested", guestNotes: "Can't wait! Please keep dogs out of my room.", source: "host" },
+      // Requested far-future, no room yet
+      { guestId: sam.id, arriveAt: at(21, "16:00"), departAt: at(23, "12:00"), status: "requested", bringingDog: true, dogCount: 1, source: "host" },
+    ])
+    .returning();
+  void stayRows;
+
+  const eventRows = await db
+    .insert(schema.events)
+    .values([
+      { title: "D&D one-shot: The Sunken Vault", kind: "dnd", startAt: at(4, "18:00"), endAt: at(4, "23:00"), expectedHeadcount: 6, description: "Level 3 one-shot, pizza provided.", status: "confirmed", visibility: "public" },
+      { title: "Wingspan afternoon", kind: "activity", startAt: at(1, "14:00"), endAt: at(1, "17:00"), expectedHeadcount: 4, description: "Casual afternoon with tea.", status: "confirmed", visibility: "public" },
+    ])
+    .returning();
+  await db.insert(schema.eventGames).values([{ eventId: eventRows[1].id, gameId: wingspan.id }, { eventId: eventRows[1].id, gameId: cascadia.id }]);
+
+  await db.insert(schema.hostAvailability).values({ kind: "away", startAt: at(10, "00:00"), endAt: at(13, "00:00"), note: "Wedding venue visit" });
+
+  await db.insert(schema.gameRequests).values([
+    { gameId: codenames.id, requestedById: alex.id, kind: "suggest", note: "Great for the group on Saturday", status: "pending" },
+    { gameId: catan.id, requestedById: morgan.id, kind: "reserve", forDate: shiftDayKey(today, 3), status: "approved" },
+    { gameId: pandemic.id, requestedById: sam.id, kind: "reserve", forDate: shiftDayKey(today, 4), status: "pending", note: "Co-op night" },
+  ]);
+  void ttr; void azul; void dominion; void commander; void mariokart;
+
+  await db.insert(schema.supplyItems).values([
+    { name: "Bath towels", category: "linens", quantity: 6, unit: "towels", lowThreshold: 6, location: "Hall closet" },
+    { name: "Hand towels", category: "linens", quantity: 10, unit: "towels", lowThreshold: 4, location: "Hall closet" },
+    { name: "Shampoo (travel)", category: "toiletries", quantity: 3, unit: "bottles", lowThreshold: 4, location: "Bathroom drawer" },
+    { name: "Toilet paper", category: "toiletries", quantity: 14, unit: "rolls", lowThreshold: 6, location: "Hall closet" },
+    { name: "All-purpose spray", category: "cleaning", quantity: 2, unit: "bottles", lowThreshold: 1, location: "Under kitchen sink" },
+    { name: "Trash bags", category: "cleaning", quantity: 30, unit: "bags", lowThreshold: 10, location: "Pantry" },
+    { name: "Coffee beans", category: "kitchen", quantity: 1, unit: "bags", lowThreshold: 1, location: "Pantry" },
+    { name: "Snack stash", category: "kitchen", quantity: 8, unit: "items", lowThreshold: 3, location: "Game room cabinet" },
+  ]);
+
+  await db.insert(schema.linenSets).values([
+    { name: "Queen set — grey", fitsRoomId: den.id, status: "clean" },
+    { name: "Queen set — navy", fitsRoomId: loft.id, status: "in_use" },
+    { name: "Twin set — white", fitsRoomId: nook.id, status: "clean" },
+    { name: "Queen set — sage", fitsRoomId: garden.id, status: "dirty", notes: "Wash on gentle" },
+  ]);
+
+  const res = await syncCleaning();
+  console.log(`Seeded. Cleaning sync: +${res.inserted} tasks.`);
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });

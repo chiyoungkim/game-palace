@@ -1,0 +1,84 @@
+import { asc } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { getDb, schema } from "@/db";
+import type { CheckContext, StayLike } from "@/lib/rules";
+
+export type Settings = typeof schema.settings.$inferSelect;
+export type User = typeof schema.users.$inferSelect;
+export type Room = typeof schema.rooms.$inferSelect;
+export type Stay = typeof schema.stays.$inferSelect;
+export type HostBlock = typeof schema.hostAvailability.$inferSelect;
+export type EventRow = typeof schema.events.$inferSelect;
+export type Task = typeof schema.cleaningTasks.$inferSelect;
+export type Supply = typeof schema.supplyItems.$inferSelect;
+export type Game = typeof schema.games.$inferSelect;
+export type GameRequest = typeof schema.gameRequests.$inferSelect;
+
+export const newToken = () => randomBytes(24).toString("hex");
+
+export async function ensureSettings(): Promise<Settings> {
+  const db = await getDb();
+  const rows = await db.select().from(schema.settings).limit(1);
+  if (rows[0]) return rows[0];
+  const [created] = await db.insert(schema.settings).values({ icsToken: newToken() }).returning();
+  return created;
+}
+
+export async function loadHouse() {
+  const db = await getDb();
+  const settings = await ensureSettings();
+  const [rooms, users, stays, availability, events, supplies] = await Promise.all([
+    db.select().from(schema.rooms).orderBy(asc(schema.rooms.sortOrder), asc(schema.rooms.id)),
+    db.select().from(schema.users).orderBy(asc(schema.users.name)),
+    db.select().from(schema.stays).orderBy(asc(schema.stays.arriveAt)),
+    db.select().from(schema.hostAvailability).orderBy(asc(schema.hostAvailability.startAt)),
+    db.select().from(schema.events).orderBy(asc(schema.events.startAt)),
+    db.select().from(schema.supplyItems).orderBy(asc(schema.supplyItems.name)),
+  ]);
+  return {
+    settings,
+    rooms,
+    users,
+    stays,
+    availability,
+    events,
+    supplies,
+    userById: new Map(users.map((u) => [u.id, u])),
+    roomById: new Map(rooms.map((r) => [r.id, r])),
+  };
+}
+export type House = Awaited<ReturnType<typeof loadHouse>>;
+
+export const partySizeOf = (s: Pick<Stay, "partnerGuestId">) => (s.partnerGuestId ? 2 : 1);
+
+export function toStayLike(s: Stay, userById: Map<number, User>): StayLike {
+  const guest = userById.get(s.guestId);
+  const partner = s.partnerGuestId ? userById.get(s.partnerGuestId) : undefined;
+  return {
+    id: s.id,
+    roomId: s.roomId,
+    arriveAt: s.arriveAt,
+    departAt: s.departAt,
+    partySize: partySizeOf(s),
+    bringingDog: s.bringingDog,
+    dogCount: s.bringingDog ? Math.max(s.dogCount, 1) : 0,
+    petAllergy: !!guest?.petAllergy || !!partner?.petAllergy,
+  };
+}
+
+export function ruleContext(house: House, stay: Pick<Stay, "roomId">): CheckContext {
+  return {
+    room: stay.roomId ? (house.roomById.get(stay.roomId) ?? null) : null,
+    approvedStays: house.stays.filter((s) => s.status === "approved").map((s) => toStayLike(s, house.userById)),
+    availability: house.availability,
+    settings: house.settings,
+  };
+}
+
+export function guestLabel(s: Stay, userById: Map<number, User>): string {
+  const g = userById.get(s.guestId)?.name ?? "Unknown";
+  const p = s.partnerGuestId ? userById.get(s.partnerGuestId)?.name : null;
+  return p ? `${g.split(" ")[0]} & ${p.split(" ")[0]}` : g;
+}
+
+export const isLow = (s: Pick<Supply, "quantity" | "lowThreshold">) => s.quantity <= s.lowThreshold;
