@@ -17,16 +17,26 @@ describe("palace calendar", () => {
     });
     const all = Object.values(items).flat();
     expect(new Set(all.map((i) => i.key.split("-")[1]))).toEqual(new Set(["1"]));
-    expect(items["2026-11-10"][0].label).toBe("Alex arrives");
-    expect(items["2026-11-11"][0].label).toBe("Alex is here");
-    expect(items["2026-11-12"][0].label).toBe("Alex leaves");
+    expect(items["2026-11-10"][0]).toMatchObject({ label: "Alex · room TBD", detail: "arrives" });
+    expect(items["2026-11-11"][0]).toMatchObject({ label: "Alex · room TBD", detail: "is here" });
+    expect(items["2026-11-12"][0]).toMatchObject({ label: "Alex · room TBD", detail: "leaves" });
+  });
+  it("labels each stay with its location and place (house vs external)", () => {
+    const stay = (id: number, guestName: string, location: string | null, place: "house" | "external") => ({
+      id, status: "approved", visibility: "public", arriveAt: L("2026-11-10T14:00"), departAt: L("2026-11-12T11:00"), guestName, location, place,
+    });
+    const items = buildPalaceItems({ ...base, stays: [stay(1, "Alex Kim", "Library Loft", "house"), stay(2, "Sam Okafor", "Mia's place", "external"), stay(3, "Pat Q", null, "house")] });
+    const day = items["2026-11-11"];
+    expect(day.map((i) => i.label).sort()).toEqual(["Alex · Library Loft", "Pat · room TBD", "Sam · Mia's place"]);
+    expect(day.find((i) => i.label.startsWith("Sam"))?.place).toBe("external");
+    expect(day.find((i) => i.label.startsWith("Alex"))?.place).toBe("house");
   });
   it("couples use both first names", () => {
     const items = buildPalaceItems({
       ...base,
       stays: [{ id: 1, status: "approved", visibility: "public", arriveAt: L("2026-11-10T14:00"), departAt: L("2026-11-11T11:00"), guestName: "Alex Kim", partnerName: "Jordan Lee" }],
     });
-    expect(items["2026-11-10"][0].label).toBe("Alex & Jordan arrive");
+    expect(items["2026-11-10"][0]).toMatchObject({ label: "Alex & Jordan · room TBD", detail: "arrive", people: 2 });
   });
   it("shows confirmed events (multi-day), hides proposed/cancelled/private", () => {
     const e = (id: number, status: string, visibility = "public") => ({

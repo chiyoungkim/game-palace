@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { safeEqual } from "@/lib/auth";
-import { ensureSettings, guestLabel } from "@/lib/data";
+import { ensureSettings, guestLabel, stayPlace } from "@/lib/data";
 import { shiftDayKey } from "@/lib/time";
 import { dueDaysWithin } from "@/lib/chores";
 import { buildIcs, eventOccurrenceUid, type IcsEvent } from "@/lib/ics";
@@ -33,7 +33,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ token: string 
 
   const items: IcsEvent[] = [];
   for (const s of stays) {
-    const room = s.roomId ? roomById.get(s.roomId)?.name : null;
+    const where = stayPlace(s.roomId, roomById).label;
     const extras = [
       s.bringingDog ? `Dog x${Math.max(1, s.dogCount)}` : null,
       s.pickupNeeded ? `Pickup: ${s.pickupDetails ?? "needed"}` : null,
@@ -43,7 +43,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ token: string 
     ].filter(Boolean);
     items.push({
       uid: `stay-${s.id}`,
-      summary: `🛏 ${guestLabel(s, userById)} — ${room ?? "No room yet"}`,
+      summary: `🛏 ${guestLabel(s, userById)} · ${where}`,
       start: s.arriveAt,
       end: s.departAt,
       description: extras.join("\n") || undefined,

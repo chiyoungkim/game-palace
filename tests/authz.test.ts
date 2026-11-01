@@ -23,7 +23,24 @@ describe("authorization audit (static)", () => {
     expect(readFileSync(path.join(root, "src/app/(admin)/layout.tsx"), "utf8")).toMatch(/requireAdminPage/);
     expect(readFileSync(path.join(root, "src/app/(visitor)/layout.tsx"), "utf8")).toMatch(/requireUserPage/);
     expect(readFileSync(path.join(root, "src/app/(visitor)/welcome/page.tsx"), "utf8")).toMatch(/requireUserPage/);
-    expect(readFileSync(path.join(root, "src/app/(visitor)/welcome/page.tsx"), "utf8")).toMatch(/buildVisitorView/);
+    expect(readFileSync(path.join(root, "src/app/(visitor)/welcome/page.tsx"), "utf8")).toMatch(/loadHome/);
+    expect(readFileSync(path.join(root, "src/app/(visitor)/welcome/calendar/page.tsx"), "utf8")).toMatch(/buildVisitorView/);
+  });
+  it("every visitor page requires a signed-in user and reads data through a filtering loader", () => {
+    const pages = walk(path.join(root, "src/app/(visitor)")).filter((f) => f.endsWith("page.tsx"));
+    expect(pages.length).toBeGreaterThanOrEqual(11);
+    for (const p of pages) {
+      const src = readFileSync(p, "utf8");
+      expect(src, p).toMatch(/await requireUserPage\(\)/);
+      // visitor pages must never import the raw admin loaders
+      expect(src, p).not.toMatch(/requireAdmin/);
+      expect(src, p).not.toMatch(/from "@\/app\/actions\/(stays|people|house|events|library|requests|guide|chores|import)"/);
+    }
+  });
+  it("visitor API routes check the session themselves", () => {
+    const ics = readFileSync(path.join(root, "src/app/api/stays/[id]/ics/route.ts"), "utf8");
+    expect(ics).toMatch(/getCurrentUser\(\)/);
+    expect(ics).toMatch(/loadStayDetail/);
   });
   it("every exported server action starts with requireAdmin() (except login helpers)", () => {
     const files = readdirSync(path.join(root, "src/app/actions")).filter((f) => f !== "auth.ts");
@@ -35,11 +52,12 @@ describe("authorization audit (static)", () => {
       let m: RegExpExecArray | null;
       while ((m = re.exec(src))) {
         count++;
-        expect(m[3], `${f}:${m[1]}`).toBe("await requireAdmin();");
+        if (f === "portal.ts") expect(m[3], `${f}:${m[1]}`).toMatch(/^(const user = )?await requireUser\(\);$/);
+        else expect(m[3], `${f}:${m[1]}`).toBe("await requireAdmin();");
       }
       expect(src).not.toMatch(/export (const|let|function (?!async))/);
     }
-    expect(count).toBeGreaterThan(35);
+    expect(count).toBeGreaterThan(60);
   });
   it("auth actions: dev login is gated, logout exists", () => {
     const src = readFileSync(path.join(root, "src/app/actions/auth.ts"), "utf8");
@@ -130,7 +148,18 @@ describe("authorization (behavioural)", () => {
     const house = await import("@/app/actions/house");
     const library = await import("@/app/actions/library");
     const imp = await import("@/app/actions/import");
+    const reqs = await import("@/app/actions/requests");
+    const guide = await import("@/app/actions/guide");
     const calls: Promise<unknown>[] = [
+      reqs.decideStayRequest(null, fd({ id: "1", decision: "approved" })),
+      reqs.decideChangeRequest(null, fd({ id: "1", decision: "approved" })),
+      reqs.decideGameRequestInbox(null, fd({ id: "1", decision: "approved" })),
+      reqs.decideEventProposal(null, fd({ id: "1", decision: "confirmed" })),
+      reqs.bulkApprove(null, fd({ keys: "stay:1" })),
+      reqs.createExternalRoomForStay(null, fd({ id: "1" })),
+      guide.saveGuideSection(null, fd({ title: "Hack", body: "x", visibility: "everyone_signed_in" })),
+      guide.deleteGuideSection(fd({ id: "1" })),
+      guide.moveGuideSection(fd({ id: "1", dir: "up" })),
       people.savePerson(null, fd({ name: "Evil", email: "evil@example.com", role: "admin" })),
       people.setPersonRole(null, fd({ id: String(ids.Vic), role: "admin" })),
       people.setPersonDisabled(null, fd({ id: String(ids.Ada), disabled: "on" })),

@@ -71,11 +71,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     };
   };
 
-  const rows: { id: string; name: string; sub?: string; items: ReturnType<typeof stayItem>[] }[] = house.rooms
+  const rows: { id: string; name: string; sub?: string; external?: boolean; items: ReturnType<typeof stayItem>[] }[] = house.rooms
     .filter((r) => r.active || visible.some((s) => s.roomId === r.id))
-    .map((r) => ({ id: `r${r.id}`, name: r.name, sub: `sleeps ${r.sleeps}${r.dogFriendly ? " · 🐕" : ""}`, items: visible.filter((s) => s.roomId === r.id).map(stayItem) }));
+    .map((r) => ({ id: `r${r.id}`, name: r.name, external: r.kind === "external", sub: r.kind === "external" ? `📍 ${r.locationLabel ?? "elsewhere"}${r.sleeps != null ? ` · sleeps ${r.sleeps}` : ""}` : `sleeps ${r.sleeps}${r.dogFriendly ? " · 🐕" : ""}`, items: visible.filter((s) => s.roomId === r.id).map(stayItem) }));
   const unassigned = visible.filter((s) => !s.roomId);
   if (unassigned.length) rows.push({ id: "none", name: "Unassigned", sub: "needs a room", items: unassigned.map(stayItem) });
+  // house rooms first, then the separate "Elsewhere" section
+  rows.sort((a, b) => Number(!!a.external) - Number(!!b.external));
+  const firstExternal = rows.findIndex((r) => r.external);
 
   const events = expandEvents(house.events, house.overrides, { from: rangeStart, to: rangeEnd }, tz);
   const eventLayout = layout(
@@ -161,12 +164,18 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               ))}
             </div>
           </div>
-          {rows.map((row) => {
+          {rows.map((row, idx) => {
             const l = layout(row.items);
             return (
-              <div key={row.id} className="flex border-b border-line last:border-b-0" data-room-row={row.name}>
-                <div className="sticky left-0 z-20 shrink-0 border-r border-line bg-card px-3 py-2" style={{ width: LABEL }}>
-                  <div className="text-sm font-semibold leading-tight text-walnut">{row.name}</div>
+              <div key={row.id}>
+              {idx === firstExternal && (
+                <div className="flex border-b border-line bg-sky/10" data-testid="elsewhere-header">
+                  <div className="sticky left-0 z-20 bg-[#e6eef2] px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-sky">📍 Elsewhere</div>
+                </div>
+              )}
+              <div className={`flex border-b border-line last:border-b-0 ${row.external ? "bg-sky/[0.06]" : ""}`} data-room-row={row.name} data-external={row.external ? "true" : undefined}>
+                <div className={`sticky left-0 z-20 shrink-0 border-r border-line px-3 py-2 ${row.external ? "bg-[#f1f6f8]" : "bg-card"}`} style={{ width: LABEL }}>
+                  <div className="text-sm font-semibold leading-tight text-walnut">{row.external && "📍 "}{row.name}</div>
                   <div className="text-[11px] text-muted">{row.sub}</div>
                 </div>
                 <div className="tl-track relative" style={{ width, minHeight: Math.max(44, l.lanes * LANE + 8) }}>
@@ -177,6 +186,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                     </Link>
                   ))}
                 </div>
+              </div>
               </div>
             );
           })}

@@ -40,6 +40,13 @@ export async function requireAdmin(): Promise<SessionUser> {
   return user;
 }
 
+/** For visitor server actions: throws unless any enabled signed-in person is present. Ownership is checked by the action. */
+export async function requireUser(): Promise<SessionUser> {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("Forbidden");
+  return user;
+}
+
 /** For admin pages: redirects visitors to /welcome and signed-out users to /login. */
 export async function requireAdminPage(): Promise<SessionUser> {
   const user = await getCurrentUser();

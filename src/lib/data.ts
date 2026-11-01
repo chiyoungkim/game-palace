@@ -53,7 +53,7 @@ export type House = Awaited<ReturnType<typeof loadHouse>>;
 
 export const partySizeOf = (s: Pick<Stay, "partnerGuestId">) => (s.partnerGuestId ? 2 : 1);
 
-export function toStayLike(s: Stay, userById: Map<number, User>): StayLike {
+export function toStayLike(s: Stay, userById: Map<number, User>, roomById?: Map<number, Room>): StayLike {
   const guest = userById.get(s.guestId);
   const partner = s.partnerGuestId ? userById.get(s.partnerGuestId) : undefined;
   return {
@@ -65,13 +65,14 @@ export function toStayLike(s: Stay, userById: Map<number, User>): StayLike {
     bringingDog: s.bringingDog,
     dogCount: s.bringingDog ? Math.max(s.dogCount, 1) : 0,
     petAllergy: !!guest?.petAllergy || !!partner?.petAllergy,
+    external: s.roomId != null && roomById?.get(s.roomId)?.kind === "external",
   };
 }
 
 export function ruleContext(house: House, stay: Pick<Stay, "roomId">): CheckContext {
   return {
     room: stay.roomId ? (house.roomById.get(stay.roomId) ?? null) : null,
-    approvedStays: house.stays.filter((s) => s.status === "approved").map((s) => toStayLike(s, house.userById)),
+    approvedStays: house.stays.filter((s) => s.status === "approved").map((s) => toStayLike(s, house.userById, house.roomById)),
     availability: house.availability,
     settings: house.settings,
   };
@@ -84,3 +85,14 @@ export function guestLabel(s: Stay, userById: Map<number, User>): string {
 }
 
 export const isLow = (s: Pick<Supply, "quantity" | "lowThreshold">) => s.quantity <= s.lowThreshold;
+
+/**
+ * Where a stay is, for display. External rooms show only their PUBLIC locationLabel (never address/contact/link);
+ * house rooms show the room name; no room = "room TBD".
+ */
+export function stayPlace(roomId: number | null, roomById: Map<number, Room>): { place: "house" | "external"; label: string } {
+  const r = roomId ? roomById.get(roomId) : undefined;
+  if (!r) return { place: "house", label: "room TBD" };
+  if (r.kind === "external") return { place: "external", label: r.locationLabel?.trim() || r.name };
+  return { place: "house", label: r.name };
+}

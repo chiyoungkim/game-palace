@@ -1,12 +1,12 @@
 "use server";
 
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { adminEmailsFromEnv, checkUserChange, isAdminEmail, type UserChange } from "@/lib/roles";
-import { checkbox, idField, optStr, parseForm, reqStr, requireAdmin, reqInt, type ActionState } from "@/lib/forms";
+import { checkbox, idField, optStr, parseForm, reqStr, requireAdmin, optInt, type ActionState } from "@/lib/forms";
 
 const personForm = z.object({
   id: idField,
@@ -129,7 +129,15 @@ export async function deletePerson(_prev: ActionState, fd: FormData): Promise<Ac
 const roomForm = z.object({
   id: idField,
   name: reqStr("Name"),
-  sleeps: reqInt("Sleeps", 1),
+  kind: z.enum(["house", "external"]).default("house"),
+  // required for house rooms; optional for external ones (blank = unknown/unlimited)
+  sleeps: optInt,
+  locationLabel: optStr,
+  address: optStr,
+  hostContact: optStr,
+  link: optStr,
+  detailsVisibility: z.enum(["admins_only", "staying_guests", "everyone_signed_in"]).default("staying_guests"),
+  viewerIds: z.preprocess((v) => [v ?? []].flat().map(Number).filter((n) => Number.isInteger(n) && n > 0), z.array(z.number())),
   bedDescription: optStr,
   bathroom: optStr,
   dogFriendly: checkbox,
@@ -141,14 +149,28 @@ export async function saveRoom(_prev: ActionState, fd: FormData): Promise<Action
   await requireAdmin();
   const parsed = parseForm(roomForm, fd);
   if (!parsed.ok) return { error: parsed.error };
-  const { id, ...values } = parsed.data;
+  const { id, viewerIds, ...rest } = parsed.data;
+  if (rest.sleeps != null && rest.sleeps < 1) return { error: "Sleeps must be at least 1." };
+  if (rest.kind === "house" && rest.sleeps == null) return { error: "Sleeps is required for rooms in the house." };
+  if (rest.kind === "external" && !rest.locationLabel) return { error: "Add a short public label, like \"Mia's place\". It is what friends will see." };
+  if (rest.link && !/^https?:\/\//i.test(rest.link)) return { error: "The link should start with http:// or https://" };
+  // external-only fields are dropped for house rooms
+  const values = rest.kind === "house" ? { ...rest, locationLabel: null, address: null, hostContact: null, link: null } : rest;
   const db = await getDb();
+  let roomId = id;
   if (id) {
     await db.update(schema.rooms).set(values).where(eq(schema.rooms.id, id));
   } else {
     const all = await db.select({ s: schema.rooms.sortOrder }).from(schema.rooms);
     const next = all.reduce((m, r) => Math.max(m, r.s), 0) + 1;
-    await db.insert(schema.rooms).values({ ...values, sortOrder: next });
+    const [row] = await db.insert(schema.rooms).values({ ...values, sortOrder: next }).returning({ id: schema.rooms.id });
+    roomId = row.id;
+  }
+  // "Also show to" (external rooms only)
+  await db.delete(schema.roomDetailViewers).where(eq(schema.roomDetailViewers.roomId, roomId as number));
+  if (values.kind === "external" && viewerIds.length) {
+    const real = await db.select({ id: schema.users.id }).from(schema.users).where(inArray(schema.users.id, viewerIds));
+    if (real.length) await db.insert(schema.roomDetailViewers).values(real.map((u) => ({ roomId: roomId as number, userId: u.id })));
   }
   revalidatePath("/", "layout");
   return { ok: true, message: "Room saved." };
@@ -162,8 +184,12 @@ export async function moveRoom(fd: FormData) {
   const rooms = await db.select().from(schema.rooms);
   rooms.sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
   const i = rooms.findIndex((r) => r.id === parsed.data.id);
-  const j = parsed.data.dir === "up" ? i - 1 : i + 1;
-  if (i < 0 || j < 0 || j >= rooms.length) return;
+  if (i < 0) return;
+  // swap with the nearest room of the same kind (house rooms and external rooms are listed separately)
+  let j = i;
+  do j += parsed.data.dir === "up" ? -1 : 1;
+  while (j >= 0 && j < rooms.length && rooms[j].kind !== rooms[i].kind);
+  if (j < 0 || j >= rooms.length) return;
   [rooms[i], rooms[j]] = [rooms[j], rooms[i]];
   for (let k = 0; k < rooms.length; k++) {
     if (rooms[k].sortOrder !== k + 1) await db.update(schema.rooms).set({ sortOrder: k + 1 }).where(eq(schema.rooms.id, rooms[k].id));

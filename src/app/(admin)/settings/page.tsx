@@ -3,7 +3,8 @@ import { headers } from "next/headers";
 import { setIncludeChoresInCalendar } from "@/app/actions/chores";
 import { regenerateIcsToken, saveSettings } from "@/app/actions/house";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
-import { Field, PageHeader, Section } from "@/components/ui";
+import Link from "next/link";
+import { Check, Field, PageHeader, Section } from "@/components/ui";
 import { ensureSettings } from "@/lib/data";
 
 export default async function SettingsPage() {
@@ -27,6 +28,21 @@ export default async function SettingsPage() {
               <Field label="Turnover buffer (hours)"><input type="number" min={0} name="turnoverBufferHours" className="input" defaultValue={s.turnoverBufferHours} /></Field>
               <Field label="Empty-room reset (days)"><input type="number" min={1} name="emptyRoomResetDays" className="input" defaultValue={s.emptyRoomResetDays} /></Field>
             </div>
+            <fieldset className="space-y-2 rounded-lg border border-line p-3">
+              <legend className="px-1 text-sm font-semibold text-walnut">Guest requests</legend>
+              <Check name="guestsCanChooseRoom" label="Guests can choose a preferred room" defaultChecked={s.guestsCanChooseRoom} />
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Max request length (nights)"><input type="number" min={1} name="maxRequestNights" className="input" defaultValue={s.maxRequestNights} /></Field>
+                <Field label="Requests up to (days ahead)" hint="183 is about 6 months."><input type="number" min={1} name="maxRequestAheadDays" className="input" defaultValue={s.maxRequestAheadDays} /></Field>
+              </div>
+            </fieldset>
+            <fieldset className="space-y-1 rounded-lg border border-line p-3">
+              <legend className="px-1 text-sm font-semibold text-walnut">Email me about</legend>
+              <p className="text-xs text-muted">Everything always shows in the app. Email needs RESEND_API_KEY and EMAIL_FROM (see README). <Link className="link" href="/house-guide">Edit the house guide</Link></p>
+              <Check name="adminEmailRequests" label="New requests (stays, changes, games, event proposals)" defaultChecked={s.adminEmailRequests} />
+              <Check name="adminEmailComments" label="Messages from guests" defaultChecked={s.adminEmailComments} />
+              <Check name="adminEmailDigest" label="Daily digest (pending, arrivals, chores)" defaultChecked={s.adminEmailDigest} />
+            </fieldset>
             <Submit>Save settings</Submit>
           </ActionForm>
         </Section>

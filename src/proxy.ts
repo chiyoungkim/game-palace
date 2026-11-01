@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySession } from "@/lib/auth";
 
-const PUBLIC = ["/login", "/not-invited", "/api/auth/google", "/api/calendar/"];
+const PUBLIC = ["/login", "/not-invited", "/api/auth/google", "/api/calendar/", "/api/cron/"];
 
 /**
  * First gate: requires a validly signed session cookie. This does NOT decide who is an admin;

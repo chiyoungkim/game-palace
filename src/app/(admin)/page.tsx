@@ -5,8 +5,9 @@ import { requireAdminPage } from "@/lib/authz";
 import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
-import { guestLabel, isLow, loadHouse, ruleContext, toStayLike } from "@/lib/data";
+import { guestLabel, isLow, partySizeOf, stayPlace, loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { checkStay } from "@/lib/rules";
+import { pendingRequestCount } from "@/lib/inbox";
 import { fmt } from "@/lib/time";
 import { fmtShort, fmtDay } from "@/lib/format";
 import { Badge, Empty, PageHeader, Section } from "@/components/ui";
@@ -20,6 +21,7 @@ export default async function Dashboard() {
   const now = new Date();
   const in7 = new Date(now.getTime() + 7 * 86400_000);
 
+  const inboxCount = await pendingRequestCount();
   const reqGames = await db.select().from(schema.gameRequests).where(eq(schema.gameRequests.status, "pending"));
   const choreData = await loadChores(now);
   const todo = choreData.items;
@@ -40,7 +42,7 @@ export default async function Dashboard() {
 
   const warned = approved
     .filter((s) => s.departAt > now)
-    .map((s) => ({ s, w: checkStay(toStayLike(s, userById), ruleContext(house, s)) }))
+    .map((s) => ({ s, w: checkStay(toStayLike(s, userById, roomById), ruleContext(house, s)) }))
     .filter((x) => x.w.length > 0);
 
   return (
@@ -51,16 +53,22 @@ export default async function Dashboard() {
           {here.length === 0 ? (
             <Empty>Nobody is staying right now.</Empty>
           ) : (
+            <>
+            <p className="mb-1 text-xs text-muted" data-testid="in-town">
+              {here.reduce((n, s) => n + partySizeOf(s), 0)} in town · {here.filter((s) => stayPlace(s.roomId, roomById).place === "house").reduce((n, s) => n + partySizeOf(s), 0)} in the house (house max {settings.maxOccupancy})
+            </p>
             <ul className="divide-y divide-line">
               {here.map((s) => (
                 <li key={s.id} className="flex items-center justify-between gap-3 py-2.5">
-                  <Link href={`/stays/${s.id}`} className="font-medium hover:underline">{guestLabel(s, userById)}</Link>
-                  <span className="text-right text-sm text-muted">
-                    {s.roomId ? roomById.get(s.roomId)?.name : "No room"} · until {fmtShort(s.departAt, tz)}
+                  <span>
+                    <Link href={`/stays/${s.id}`} className="font-medium hover:underline">{guestLabel(s, userById)}</Link>
+                    <span className="text-muted" data-testid="here-place"> · {stayPlace(s.roomId, roomById).label}{stayPlace(s.roomId, roomById).place === "external" ? " 📍" : ""}</span>
                   </span>
+                  <span className="text-right text-sm text-muted">until {fmtShort(s.departAt, tz)}</span>
                 </li>
               ))}
             </ul>
+            </>
           )}
         </Section>
 
@@ -79,7 +87,7 @@ export default async function Dashboard() {
           )}
         </Section>
 
-        <Section title="Pending requests" actions={<Link href="/stays?status=requested" className="link text-sm">View all</Link>}>
+        <Section title={`Pending requests${inboxCount > 0 ? ` (${inboxCount})` : ""}`} actions={<Link href="/requests" className="link text-sm" data-testid="inbox-link">Open inbox</Link>}>
           {pending.length === 0 && reqGames.length === 0 ? (
             <Empty>No requests waiting.</Empty>
           ) : (
@@ -109,7 +117,7 @@ export default async function Dashboard() {
                   <span className="w-36 shrink-0 text-sm font-medium text-walnut">{fmtShort(m.at, tz)}</span>
                   <Badge tone={m.kind === "Arrives" ? "approved" : "todo"}>{m.kind}</Badge>
                   <Link href={`/stays/${m.s.id}`} className="font-medium hover:underline">{guestLabel(m.s, userById)}</Link>
-                  <span className="text-sm text-muted">{m.s.roomId ? roomById.get(m.s.roomId)?.name : "No room"}</span>
+                  <span className="text-sm text-muted">{stayPlace(m.s.roomId, roomById).label}</span>
                 </li>
               ))}
             </ul>

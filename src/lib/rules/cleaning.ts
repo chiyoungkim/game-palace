@@ -21,6 +21,8 @@ export interface CleaningEvent {
 export interface CleaningRoom {
   id: number;
   name: string;
+  /** External rooms (a friend's place, an Airbnb) never get cleaning tasks. */
+  kind?: "house" | "external";
 }
 export interface CleaningSupply {
   id: number;
@@ -72,10 +74,11 @@ export function generateCleaningTasks(
 ): TaskDraft[] {
   const drafts: TaskDraft[] = [];
   const roomName = new Map(rooms.map((r) => [r.id, r.name]));
+  const externalRooms = new Set(rooms.filter((r) => r.kind === "external").map((r) => r.id));
   const stays = [...approvedStays].sort((a, b) => a.arriveAt.getTime() - b.arriveAt.getTime() || a.id - b.id);
 
   for (const stay of stays) {
-    if (stay.roomId == null) continue;
+    if (stay.roomId == null || externalRooms.has(stay.roomId)) continue;
     const name = roomName.get(stay.roomId) ?? `Room ${stay.roomId}`;
     const sameRoom = stays.filter((s) => s.roomId === stay.roomId && s.id !== stay.id);
 

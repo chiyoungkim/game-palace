@@ -35,8 +35,10 @@ function blocksOverlapping(stay: StayLike, availability: AvailabilityLike[], kin
 export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
   const warnings: Warning[] = [];
   const { room, settings } = ctx;
+  const external = room?.kind === "external" || (stay.roomId != null && stay.external === true);
   const others = ctx.approvedStays.filter((s) => s.id == null || stay.id == null || s.id !== stay.id);
-  const overlapping = others.filter((o) => overlaps(stay.arriveAt, stay.departAt, o.arriveAt, o.departAt));
+  // Only people physically in the house count toward house capacity, dogs and allergies.
+  const overlapping = others.filter((o) => !o.external && overlaps(stay.arriveAt, stay.departAt, o.arriveAt, o.departAt));
 
   if (stay.roomId == null) {
     warnings.push({ code: "NO_ROOM", severity: "warn", message: "No room has been assigned to this stay." });
@@ -46,8 +48,10 @@ export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
     if (clash.length > 0) {
       warnings.push({
         code: "ROOM_DOUBLE_BOOKED",
-        severity: "block",
-        message: `${room?.name ?? "This room"} is already booked by an approved stay during these dates.`,
+        severity: external ? "warn" : "block",
+        message: external
+          ? `${room?.name ?? "This place"} already has another approved stay during these dates (several friends can share a place).`
+          : `${room?.name ?? "This room"} is already booked by an approved stay during these dates.`,
       });
     }
     const buffer = settings.turnoverBufferHours * HOUR;
@@ -58,7 +62,7 @@ export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
       else if (stay.departAt.getTime() <= o.arriveAt.getTime()) gap = o.arriveAt.getTime() - stay.departAt.getTime();
       if (gap != null && gap < buffer && (tightest == null || gap < tightest)) tightest = gap;
     }
-    if (tightest != null) {
+    if (tightest != null && !external) {
       const hrs = Math.round((tightest / HOUR) * 10) / 10;
       warnings.push({
         code: "TIGHT_TURNOVER",
@@ -66,14 +70,26 @@ export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
         message: `Only ${hrs}h between stays in this room (buffer is ${settings.turnoverBufferHours}h).`,
       });
     }
-    if (room && stay.partySize > room.sleeps) {
-      warnings.push({
-        code: "ROOM_OVER_CAPACITY",
-        severity: "warn",
-        message: `Party of ${stay.partySize} but ${room.name ?? "the room"} sleeps ${room.sleeps}.`,
-      });
+    if (room && room.sleeps != null) {
+      if (external) {
+        // several approved parties can share an external place: sum who is there at once
+        const peak = peakConcurrent(stay, clash, (s) => s.partySize);
+        if (peak + stay.partySize > room.sleeps) {
+          warnings.push({
+            code: "ROOM_OVER_CAPACITY",
+            severity: "warn",
+            message: `Up to ${peak + stay.partySize} people at ${room.name ?? "this place"} at once, but it sleeps ${room.sleeps}.`,
+          });
+        }
+      } else if (stay.partySize > room.sleeps) {
+        warnings.push({
+          code: "ROOM_OVER_CAPACITY",
+          severity: "warn",
+          message: `Party of ${stay.partySize} but ${room.name ?? "the room"} sleeps ${room.sleeps}.`,
+        });
+      }
     }
-    if (room && stay.bringingDog && !room.dogFriendly) {
+    if (room && !external && stay.bringingDog && !room.dogFriendly) {
       warnings.push({
         code: "DOG_ROOM",
         severity: "warn",
@@ -83,7 +99,7 @@ export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
   }
 
   const peakPeople = peakConcurrent(stay, overlapping, (s) => s.partySize);
-  if (peakPeople + stay.partySize > settings.maxOccupancy) {
+  if (!external && peakPeople + stay.partySize > settings.maxOccupancy) {
     warnings.push({
       code: "HOUSE_OVER_CAPACITY",
       severity: "warn",
@@ -91,7 +107,7 @@ export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
     });
   }
 
-  if (stay.bringingDog) {
+  if (!external && stay.bringingDog) {
     const myDogs = Math.max(stay.dogCount, 1);
     const peakDogs = peakConcurrent(stay, overlapping, (s) => (s.bringingDog ? Math.max(s.dogCount, 1) : 0));
     if (peakDogs + myDogs > settings.maxDogs) {
@@ -104,8 +120,9 @@ export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
   }
 
   const allergyConflict =
-    (stay.petAllergy && overlapping.some((o) => o.bringingDog)) ||
-    (stay.bringingDog && overlapping.some((o) => o.petAllergy));
+    !external &&
+    ((stay.petAllergy && overlapping.some((o) => o.bringingDog)) ||
+    (stay.bringingDog && overlapping.some((o) => o.petAllergy)));
   if (allergyConflict) {
     warnings.push({
       code: "PET_ALLERGY",

@@ -29,6 +29,20 @@
       "when": 1793427376530,
       "tag": "0003_chores",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793456749176,
+      "tag": "0004_external_rooms",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793471834384,
+      "tag": "0005_guest_portal",
+      "breakpoints": true
     }
   ]
 }

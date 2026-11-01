@@ -15,7 +15,7 @@ async function main() {
   }
   if (force) {
     await db.execute(
-      sql`TRUNCATE game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
+      sql`TRUNCATE house_guide_sections, notifications, request_comments, event_rsvps, user_actions, game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
     );
   }
 
@@ -48,13 +48,22 @@ async function main() {
   await db.update(schema.users).set({ partnerUserId: jordan.id }).where(sql`id = ${alex.id}`);
   await db.update(schema.users).set({ partnerUserId: alex.id }).where(sql`id = ${jordan.id}`);
 
-  const [den, loft, nook, garden] = await db
+  await db.insert(schema.houseGuideSections).values([
+    { title: "Wi-Fi", body: "Network: **palace-guest**\n\nPassword is on the fridge.", sortOrder: 1, visibility: "everyone_signed_in" },
+    { title: "Getting in", body: "Door code: **4821#**\n\nThe lockbox is by the side gate if the keypad is asleep.", sortOrder: 2, visibility: "staying_guests" },
+    { title: "Parking", body: "- Driveway fits two cars\n- Street parking is free after 6pm", sortOrder: 3, visibility: "staying_guests" },
+    { title: "House rules", body: "- Shoes off inside\n- Quiet after 11pm\n- Dogs stay off the furniture", sortOrder: 4, visibility: "everyone_signed_in" },
+    { title: "Host notes", body: "Spare linens are in the hall closet. (Admins only.)", sortOrder: 5, visibility: "admins_only" },
+  ]);
+
+  const [den, loft, nook, garden, mias] = await db
     .insert(schema.rooms)
     .values([
       { name: "The Dragon's Den", sleeps: 2, bedDescription: "Queen bed", bathroom: "Private en-suite", dogFriendly: false, sortOrder: 1 },
       { name: "Library Loft", sleeps: 2, bedDescription: "Queen bed + reading nook", bathroom: "Shared hall bath", dogFriendly: false, sortOrder: 2 },
       { name: "Rogue's Nook", sleeps: 1, bedDescription: "Twin bed", bathroom: "Shared hall bath", dogFriendly: false, sortOrder: 3 },
       { name: "Garden Suite", sleeps: 3, bedDescription: "Queen + daybed", bathroom: "Private bath", dogFriendly: true, notes: "Ground floor, opens to the yard", sortOrder: 4 },
+      { name: "Mia's apartment", kind: "external", locationLabel: "Mia's place", address: "412 Butler St, Pittsburgh, PA", hostContact: "Mia, 555-0142", link: "https://example.com/mias-place", sleeps: null, bedDescription: "Pull-out couch", sortOrder: 5 },
     ])
     .returning();
 
@@ -85,6 +94,8 @@ async function main() {
       { guestId: sam.id, roomId: garden.id, arriveAt: at(3, "17:00"), departAt: at(5, "11:00"), status: "approved", decidedAt: new Date(), bringingDog: true, dogCount: 1, pickupNeeded: true, pickupDetails: "Train station 4:45pm", source: "host" },
       // Requested: pet-allergic Riley overlaps Sam's dog
       { guestId: riley.id, roomId: nook.id, arriveAt: at(4, "15:00"), departAt: at(7, "11:00"), status: "requested", guestNotes: "Can't wait! Please keep dogs out of my room.", source: "host" },
+      // Elsewhere: Riley stays at Mia's place (external; not in the house)
+      { guestId: riley.id, roomId: mias.id, arriveAt: at(1, "16:00"), departAt: at(3, "11:00"), status: "approved", decidedAt: new Date(), source: "host" },
       // Requested far-future, no room yet
       { guestId: sam.id, arriveAt: at(21, "16:00"), departAt: at(23, "12:00"), status: "requested", bringingDog: true, dogCount: 1, source: "host" },
     ])

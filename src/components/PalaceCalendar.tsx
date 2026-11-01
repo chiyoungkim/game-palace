@@ -37,6 +37,7 @@ export function PalaceCalendar({
   view,
   today,
   basePath,
+  houseMax,
 }: {
   items: Record<string, PalaceItem[]>;
   /** yyyy-MM */
@@ -45,6 +46,8 @@ export function PalaceCalendar({
   /** yyyy-MM-dd in the house timezone */
   today: string;
   basePath: string;
+  /** When given (admin only), shown as the HOUSE capacity next to the in-town count. */
+  houseMax?: number;
 }) {
   const { y, m } = parts(month + "-01");
   const first = `${month}-01`;
@@ -131,24 +134,50 @@ export function PalaceCalendar({
                   {WEEKDAYS[weekday(day)]}, {MONTHS[mm - 1]} {d}{yy !== y ? ` ${yy}` : ""}
                   {day === today && <span className="badge ml-2 bg-brand text-white">today</span>}
                 </h3>
-                <ul className="space-y-1.5">
-                  {items[day].map((it) => {
+                {(() => {
+                  const list = items[day];
+                  const stays = list.filter((i) => i.type === "stay");
+                  const others = list.filter((i) => i.type !== "stay");
+                  const inHouse = stays.filter((i) => i.place !== "external");
+                  const nearby = stays.filter((i) => i.place === "external");
+                  const sum = (xs: PalaceItem[]) => xs.reduce((n, i) => n + (i.people ?? 1), 0);
+                  const row = (it: PalaceItem) => {
                     const content = (
                       <>
-                        <span aria-hidden>{TONE[it.type].icon}</span>
+                        <span aria-hidden>{it.place === "external" ? "📍" : TONE[it.type].icon}</span>
                         <span className="font-medium">{it.label}</span>
                         {it.time && <span className="text-xs opacity-80">{it.time}</span>}
                         {it.detail && <span className="text-xs opacity-80">· {it.detail}</span>}
                       </>
                     );
                     const cls = `flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-2.5 py-1.5 text-sm ${TONE[it.type].chip}`;
-                    return (
-                      <li key={it.key}>
-                        {it.href ? <Link href={it.href} className={cls}>{content}</Link> : <div className={cls}>{content}</div>}
-                      </li>
-                    );
-                  })}
-                </ul>
+                    return <li key={it.key}>{it.href ? <Link href={it.href} className={cls}>{content}</Link> : <div className={cls}>{content}</div>}</li>;
+                  };
+                  return (
+                    <>
+                      {stays.length > 0 && (
+                        <p className="mb-2 text-xs text-muted" data-testid="in-town">
+                          {sum(stays)} {sum(stays) === 1 ? "friend" : "friends"} in town
+                          {nearby.length > 0 && ` · ${sum(inHouse)} at the Palace${houseMax != null ? ` (house max ${houseMax})` : ""}`}
+                          {nearby.length === 0 && houseMax != null && ` (house max ${houseMax})`}
+                        </p>
+                      )}
+                      {others.length > 0 && <ul className="mb-2 space-y-1.5">{others.map(row)}</ul>}
+                      {inHouse.length > 0 && (
+                        <div className="mb-2" data-testid="group-house">
+                          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">At the Palace</h4>
+                          <ul className="space-y-1.5">{inHouse.map(row)}</ul>
+                        </div>
+                      )}
+                      {nearby.length > 0 && (
+                        <div data-testid="group-nearby">
+                          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Nearby</h4>
+                          <ul className="space-y-1.5">{nearby.map(row)}</ul>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </section>
             );
           })}

@@ -86,7 +86,7 @@ export async function saveStay(_prev: ActionState, fd: FormData): Promise<Action
     if (!existing) return { error: "Stay not found." };
     if (existing.status === "approved") {
       const probe = { ...existing, ...values };
-      const w = checkStay(toStayLike(probe, house.userById), ruleContext(house, probe));
+      const w = checkStay(toStayLike(probe, house.userById, house.roomById), ruleContext(house, probe));
       if (hasBlock(w)) return { error: w.filter((x) => x.severity === "block").map((x) => x.message).join(" ") };
     }
     await db.update(schema.stays).set(values).where(eq(schema.stays.id, id));
@@ -108,7 +108,7 @@ export async function approveStay(_prev: ActionState, fd: FormData): Promise<Act
   const house = await loadHouse();
   const stay = house.stays.find((s) => s.id === parsed.data.id);
   if (!stay) return { error: "Stay not found." };
-  const warnings = checkStay(toStayLike(stay, house.userById), ruleContext(house, stay));
+  const warnings = checkStay(toStayLike(stay, house.userById, house.roomById), ruleContext(house, stay));
   if (hasBlock(warnings)) {
     return { error: "Cannot approve: " + warnings.filter((w) => w.severity === "block").map((w) => w.message).join(" ") };
   }

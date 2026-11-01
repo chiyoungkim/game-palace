@@ -14,7 +14,7 @@ describe("visitor view never leaks admin data", () => {
       { id: 3, title: "PROPOSED-EVENT idea", kind: "party", startAt: L("2026-11-12T19:00"), endAt: L("2026-11-12T23:00"), status: "proposed", visibility: "public" },
     ],
     stays: [
-      { id: 1, status: "approved", visibility: "public", arriveAt: L("2026-11-10T14:00"), departAt: L("2026-11-12T11:00"), guestName: "Alex Rivera" },
+      { id: 1, status: "approved", visibility: "public", arriveAt: L("2026-11-10T14:00"), departAt: L("2026-11-12T11:00"), guestName: "Alex Rivera", location: "Library Loft", place: "house" as const },
       { id: 2, status: "approved", visibility: "private", arriveAt: L("2026-11-10T14:00"), departAt: L("2026-11-12T11:00"), guestName: "PRIVATE-GUEST Morgan" },
       { id: 3, status: "requested", visibility: "public", arriveAt: L("2026-11-10T14:00"), departAt: L("2026-11-12T11:00"), guestName: "REQUESTED-GUEST Riley" },
     ],
@@ -31,7 +31,8 @@ describe("visitor view never leaks admin data", () => {
   const json = JSON.stringify(view);
 
   it("includes public information", () => {
-    expect(json).toContain("Alex is here");
+    expect(json).toContain("Alex · Library Loft");
+    expect(json).toContain("is here");
     expect(json).toContain("Public game night");
     expect(json).toContain("Hosts away");
     expect(view.poweredByBgg).toBe(true);

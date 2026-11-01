@@ -111,7 +111,7 @@ export default async function CleaningPage({ searchParams }: { searchParams: Pro
             <Field label="Room">
               <select name="roomId" className="input" defaultValue="">
                 <option value="">House-wide</option>
-                {house.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                {house.rooms.filter((r) => r.kind === "house").map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </Field>
             <Field label="Checklist (one item per line)"><textarea name="checklist" rows={3} className="input" /></Field>

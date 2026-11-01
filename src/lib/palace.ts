@@ -10,6 +10,10 @@ export interface PalaceItem {
   detail?: string;
   time?: string;
   href?: string;
+  /** stays only: in the house ("At the Palace") or somewhere else ("Nearby") */
+  place?: "house" | "external";
+  /** stays only: people in the party (1 or 2) */
+  people?: number;
 }
 
 export interface PalaceInput {
@@ -23,6 +27,9 @@ export interface PalaceInput {
     departAt: Date;
     guestName: string;
     partnerName?: string | null;
+    /** PUBLIC place label only: a house room name or an external room's locationLabel. null = no room yet (\"room TBD\"). Never an address, contact or link. */
+    location?: string | null;
+    place?: "house" | "external";
   }[];
   availability: { id: number; kind: "away" | "not_hosting"; startAt: Date; endAt: Date; note?: string | null }[];
   reservations: { id: number; gameName: string; gameId: number; kind: string; status: string; forDate: string | null }[];
@@ -81,19 +88,30 @@ export function buildPalaceItems(input: PalaceInput): Record<string, PalaceItem[
     const arriveDay = dayKey(s.arriveAt, tz);
     const departDay = dayKey(s.departAt, tz);
     for (const day of days) {
-      let label = `${names} ${verbHere}`;
+      // label is "Name · place"; detail says what is happening that day
+      let detail = verbHere;
       let time: string | undefined;
       if (day === arriveDay && day === departDay) {
-        label = `${names} visiting`;
+        detail = "visiting";
         time = `${fmt(s.arriveAt, tz, "h:mm a")} - ${fmt(s.departAt, tz, "h:mm a")}`;
       } else if (day === arriveDay) {
-        label = `${names} ${s.partnerName ? "arrive" : "arrives"}`;
+        detail = s.partnerName ? "arrive" : "arrives";
         time = fmt(s.arriveAt, tz, "h:mm a");
       } else if (day === departDay) {
-        label = `${names} ${s.partnerName ? "leave" : "leaves"}`;
+        detail = s.partnerName ? "leave" : "leaves";
         time = fmt(s.departAt, tz, "h:mm a");
       }
-      push({ key: `stay-${s.id}-${day}`, day, type: "stay", label, time, href: input.hrefs?.stay?.(s.id) });
+      push({
+        key: `stay-${s.id}-${day}`,
+        day,
+        type: "stay",
+        label: `${names} · ${s.location?.trim() || "room TBD"}`,
+        detail,
+        time,
+        href: input.hrefs?.stay?.(s.id),
+        place: s.place ?? "house",
+        people: s.partnerName ? 2 : 1,
+      });
     }
   }
 

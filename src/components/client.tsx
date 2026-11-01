@@ -72,10 +72,11 @@ export function ConfirmButton({ children, message, className = "btn btn-danger b
   );
 }
 
-const LINKS: { href: string; label: string; icon: string }[] = [
+const LINKS: { href: string; label: string; icon: string; badge?: "pending" | "unread" }[] = [
   { href: "/", label: "Dashboard", icon: "🏠" },
   { href: "/calendar", label: "Room timeline", icon: "🗓" },
   { href: "/palace-calendar", label: "Palace calendar", icon: "🏰" },
+  { href: "/requests", label: "Requests", icon: "📥", badge: "pending" },
   { href: "/stays", label: "Stays", icon: "🛏" },
   { href: "/people", label: "People", icon: "👥" },
   { href: "/library", label: "Game library", icon: "🎲" },
@@ -85,10 +86,12 @@ const LINKS: { href: string; label: string; icon: string }[] = [
   { href: "/supplies", label: "Supplies", icon: "📦" },
   { href: "/rooms", label: "Rooms", icon: "🚪" },
   { href: "/availability", label: "Availability", icon: "✈️" },
+  { href: "/house-guide", label: "House guide", icon: "📖" },
+  { href: "/notifications", label: "Notifications", icon: "🔔", badge: "unread" },
   { href: "/settings", label: "Settings", icon: "⚙️" },
 ];
 
-export function Nav({ houseName, logout, userName }: { houseName: string; logout: () => Promise<void>; userName?: string }) {
+export function Nav({ houseName, logout, userName, pending = 0, unread = 0 }: { houseName: string; logout: () => Promise<void>; userName?: string; pending?: number; unread?: number }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [prevPath, setPrevPath] = useState(pathname);
@@ -110,6 +113,9 @@ export function Nav({ houseName, logout, userName }: { houseName: string; logout
         >
           <span aria-hidden className="w-5 text-center">{l.icon}</span>
           {l.label}
+          {l.badge && (l.badge === "pending" ? pending : unread) > 0 && (
+            <span data-testid={`badge-${l.badge}`} className="ml-auto min-w-5 rounded-full bg-amber px-1.5 text-center text-xs font-bold leading-5 text-white">{l.badge === "pending" ? pending : unread}</span>
+          )}
         </Link>
       ))}
     </nav>

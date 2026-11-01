@@ -48,6 +48,8 @@ Stop the dev server before running migrate/seed (PGlite allows one process at a 
 | `DEV_LOGIN` | local only | `1` = pick-a-user login for testing. Impossible on Vercel |
 | `BLOB_READ_WRITE_TOKEN` | optional | Store uploaded game box photos in Vercel Blob (otherwise `./public/uploads`) |
 | `BGG_API_TOKEN` | optional | Enables "Find on BGG" and "Fill details from BGG" (BoardGameGeek XML API2, Bearer token) |
+| `RESEND_API_KEY` / `EMAIL_FROM` | optional | Turns on email notifications through [Resend](https://resend.com), e.g. `EMAIL_FROM="Game Palace <palace@yourdomain.com>"`. Without both, the app only uses the in-app notification bell and never errors |
+| `CRON_SECRET` | production | Random string. Vercel sends it as `Authorization: Bearer ...` to `/api/cron/daily`; the route refuses anything else. Without it the daily job simply never runs |
 
 ## Who can sign in (roles)
 
@@ -115,6 +117,47 @@ If you get `redirect_uri_mismatch`, the address in step 4 doesn't exactly match 
 Note: without `BLOB_READ_WRITE_TOKEN`, uploads go to the server's local disk, which does not persist on Vercel.
 Use Blob (or pasted image URLs) in production.
 
+## Email notifications (Resend + Namecheap DNS)
+
+Email is optional. Everything also appears in the in-app bell (`/notifications`), so you can skip this and add it later.
+
+1. Create a free account at [resend.com](https://resend.com) and open **Domains -> Add Domain**. Use a subdomain you own, e.g. `mail.yourdomain.com`
+   (keeps your normal email untouched).
+2. Resend shows a few DNS records (usually two TXT records for SPF/DKIM and an MX record for bounces, plus an optional DMARC TXT).
+   In **Namecheap -> Domain List -> Manage -> Advanced DNS -> Add New Record**, add each one exactly as shown: *Type*, *Host*
+   (Namecheap wants only the part before your domain, e.g. `resend._domainkey.mail` or `send.mail`), and *Value*. Leave TTL on Automatic.
+   Don't paste the full domain into Host, and keep any value that starts with `v=` or `p=` exactly as given (no extra quotes).
+3. Back in Resend click **Verify**. It can take a few minutes (rarely a few hours) for DNS to spread.
+4. **API Keys -> Create API Key** (permission: *Sending access*). Copy it once.
+5. In Vercel -> Settings -> Environment Variables add `RESEND_API_KEY` (the key) and `EMAIL_FROM` (`Game Palace <palace@mail.yourdomain.com>`;
+   the address must be on the verified domain). Redeploy.
+6. In the app: **Settings -> Guest requests** lets you choose which emails admins get; guests choose theirs under **Profile**.
+
+Emails are plain text with one link back to the app (built from `APP_URL`). A failed send never breaks a request: the in-app notice is still created.
+
+## Daily reminders (Vercel Cron)
+
+`vercel.json` schedules `/api/cron/daily` once a day at 12:00 UTC (the Hobby plan allows one run per day). It sends each guest (and partner)
+an arrival reminder the day before they arrive, with a link to the house guide, and gives admins one digest: pending requests, today's
+arrivals and departures, and chores due. It is idempotent: running it twice in a day sends nothing twice.
+Set `CRON_SECRET` in Vercel and it just works; to try it by hand:
+
+```powershell
+curl.exe -H "Authorization: Bearer YOUR_CRON_SECRET" https://your-app.vercel.app/api/cron/daily
+```
+
+## Guest portal (Phase 3)
+
+Friends sign in with Google and land on **Home**: their next stay with a countdown, anything waiting on the hosts, who is in town this week,
+and upcoming events with one-tap RSVPs. From the bottom tabs on a phone they can see availability (Open / Limited / Full / Hosts away /
+Not hosting), request a stay (with a partner, a dog, a preferred room or "staying elsewhere", an event, extras), change or cancel an approved
+stay, message the hosts on any request, read the **House guide**, browse and reserve games, propose events, and subscribe to a personal
+calendar link from **Profile**. Hosts handle all of it in one **Requests** inbox (badge in the nav) with live rule warnings; edit the
+house guide at **House guide**, and tune limits in **Settings -> Guest requests**.
+
+Privacy: private stays count toward capacity but never show a name; addresses and door codes only reach people the rules allow
+(`canSeeRoomDetails`, `canSeeGuideSection`); visitors only ever read house data through `src/lib/portal-data.ts` / `src/lib/visitor.ts`.
+
 ## Calendar feed (Google Calendar)
 
 Open **Settings** and copy the ICS feed URL (`/api/calendar/<secret token>`). In Google Calendar on the web:
@@ -145,8 +188,7 @@ missing players / time / weight / description / image without overwriting anythi
 ## Roadmap
 
 1. (done) Admin-only stays, rooms, people, calendar, cleaning, supplies, events, availability, ICS, library, Google sign-in and roles, read-only visitor page.
-2. Phase 3: visitor portal - open-dates view, request form, who's staying, my stays, change/cancel requests
-   (`users`, `stayChangeRequests`, and the reusable `PalaceCalendar` are already modelled).
-3. Phase 4: events - friends request a stay attached to an event, propose events, RSVPs (`eventAttendees`).
+2. (done) Phase 3: guest portal - availability, stay requests, change/cancel, messages, house guide, RSVPs, game requests, notifications, daily cron.
+3. Later: push notifications, photo sharing, shared shopping list for visits.
 4. Phase 5: email notifications and two-way Google Calendar sync.
 5. Phase 6: extras - house guide, stats, linking events to the Tally expense app by email.

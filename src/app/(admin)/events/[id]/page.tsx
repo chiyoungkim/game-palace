@@ -11,6 +11,7 @@ import { fmtRange } from "@/lib/format";
 import { loadEventWithOverrides, toOverride, toSeries } from "@/lib/occurrences";
 import { describeRecurrence, expandOccurrences, nextOccurrence, occurrenceAt } from "@/lib/recurrence";
 import { toInputValue } from "@/lib/time";
+import { EventRsvps } from "@/components/EventRsvps";
 
 export default async function EventDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ o?: string }> }) {
   await requireAdminPage();
@@ -43,6 +44,7 @@ export default async function EventDetail({ params, searchParams }: { params: Pr
             <Link href="/events" className="btn btn-sm">Back to events</Link>
           </div>
         </Section>
+        <div className="mt-4"><EventRsvps eventId={event.id} occurrenceStart={event.startAt} expected={event.expectedHeadcount} /></div>
       </>
     );
   }
@@ -100,6 +102,7 @@ export default async function EventDetail({ params, searchParams }: { params: Pr
             <div className="flex gap-2"><Submit>Save this occurrence</Submit><Link href="/events" className="btn">Back to events</Link></div>
           </ActionForm>
         </Section>
+        <EventRsvps eventId={event.id} occurrenceStart={occ.originalStart} expected={occ.expectedHeadcount} />
       </div>
     </>
   );

@@ -26,6 +26,12 @@ const settingsForm = z.object({
   maxDogs: reqInt("Max dogs", 0),
   turnoverBufferHours: reqInt("Turnover buffer", 0),
   emptyRoomResetDays: reqInt("Empty-room reset days", 1),
+  guestsCanChooseRoom: checkbox,
+  maxRequestNights: reqInt("Max request length", 1),
+  maxRequestAheadDays: reqInt("Request horizon", 1),
+  adminEmailRequests: checkbox,
+  adminEmailComments: checkbox,
+  adminEmailDigest: checkbox,
 });
 
 export async function saveSettings(_prev: ActionState, fd: FormData): Promise<ActionState> {

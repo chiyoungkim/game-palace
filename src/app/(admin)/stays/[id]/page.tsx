@@ -24,7 +24,7 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
   const requests = await db.select().from(schema.gameRequests).where(eq(schema.gameRequests.stayId, stay.id));
   const games = await db.select().from(schema.games);
 
-  const warnings = checkStay(toStayLike(stay, house.userById), ruleContext(house, stay));
+  const warnings = checkStay(toStayLike(stay, house.userById, house.roomById), ruleContext(house, stay));
   const blocked = hasBlock(warnings);
   const guest = house.userById.get(stay.guestId);
   const partner = stay.partnerGuestId ? house.userById.get(stay.partnerGuestId) : null;

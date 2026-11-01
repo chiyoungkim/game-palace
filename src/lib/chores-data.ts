@@ -46,6 +46,9 @@ export async function loadChores(now: Date = new Date()) {
     db.select().from(schema.rooms),
     db.select().from(schema.users).orderBy(asc(schema.users.name)),
   ]);
+  // Only guests staying in the house matter for "avoid when guests"; external rooms are elsewhere.
+  const externalRoomIds = new Set(rooms.filter((r) => r.kind === "external").map((r) => r.id));
+  const houseStays = stays.filter((s) => s.roomId == null || !externalRoomIds.has(s.roomId));
   const today = dayKey(now, tz);
   const weekEnd = shiftDayKey(today, 7);
   const byChore = new Map<number, CompletionRow[]>();
@@ -53,7 +56,7 @@ export async function loadChores(now: Date = new Date()) {
   const states: ChoreState[] = chores.map((chore) => {
     const comps = byChore.get(chore.id) ?? [];
     const due = nextDue(chore, comps, now, tz);
-    const g = guestConflict(chore, due.dueDay, stays, tz);
+    const g = guestConflict(chore, due.dueDay, houseStays, tz);
     return { chore, completions: comps, due, conflict: g.conflict ? { suggestedDay: g.suggestedDay } : null };
   });
   const roomName = new Map(rooms.map((r) => [r.id, r.name]));

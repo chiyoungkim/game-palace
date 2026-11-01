@@ -29,6 +29,10 @@ export const choreCategory = pgEnum("chore_category", ["cleaning", "maintenance"
 export const choreScheduleType = pgEnum("chore_schedule_type", ["fixed", "after_completion", "one_off"]);
 export const choreRecurrence = pgEnum("chore_recurrence", ["daily", "weekly", "every_n_weeks", "monthly_by_date", "monthly_by_weekday", "every_n_months", "yearly"]);
 export const choreIntervalUnit = pgEnum("chore_interval_unit", ["days", "weeks", "months"]);
+export const roomKind = pgEnum("room_kind", ["house", "external"]);
+export const roomDetailsVisibility = pgEnum("room_details_visibility", ["admins_only", "staying_guests", "everyone_signed_in"]);
+export const guideVisibility = pgEnum("guide_visibility", ["everyone_signed_in", "staying_guests", "admins_only"]);
+export const commentSubject = pgEnum("comment_subject", ["stay", "change", "game", "event"]);
 export const rsvp = pgEnum("rsvp", ["yes", "maybe", "no"]);
 export const taskKind = pgEnum("task_kind", ["turnover", "pre_arrival_reset", "post_event", "laundry", "restock", "custom"]);
 export const taskStatus = pgEnum("task_status", ["todo", "done", "skipped"]);
@@ -48,6 +52,13 @@ export const settings = pgTable("settings", {
   emptyRoomResetDays: integer("empty_room_reset_days").notNull().default(14),
   icsToken: text("ics_token").notNull(),
   includeChoresInCalendar: boolean("include_chores_in_calendar").notNull().default(true),
+  // guest portal
+  guestsCanChooseRoom: boolean("guests_can_choose_room").notNull().default(true),
+  maxRequestNights: integer("max_request_nights").notNull().default(14),
+  maxRequestAheadDays: integer("max_request_ahead_days").notNull().default(183),
+  adminEmailRequests: boolean("admin_email_requests").notNull().default(true),
+  adminEmailComments: boolean("admin_email_comments").notNull().default(true),
+  adminEmailDigest: boolean("admin_email_digest").notNull().default(true),
 });
 
 export const users = pgTable("users", {
@@ -65,13 +76,32 @@ export const users = pgTable("users", {
   dogNotes: text("dog_notes"),
   petAllergy: boolean("pet_allergy").notNull().default(false),
   notes: text("notes"),
+  dietaryNotes: text("dietary_notes"),
+  preferredRoomId: integer("preferred_room_id"),
+  /** per-category email opt-out: { requests: false, ... } (missing = on) */
+  notifyPrefs: jsonb("notify_prefs").$type<Record<string, boolean>>().notNull().default({}),
+  /** secret for the personal ICS feed (generated on first visit to /profile) */
+  calendarToken: text("calendar_token").unique(),
+  calendarIncludePublicEvents: boolean("calendar_include_public_events").notNull().default(false),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
 export const rooms = pgTable("rooms", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
-  sleeps: integer("sleeps").notNull().default(2),
+  /** null = unknown/unlimited (external rooms only) */
+  sleeps: integer("sleeps").default(2),
+  /** house = a room in the Palace; external = somewhere else friends stay (a friend's place, Airbnb, hotel) */
+  kind: roomKind("kind").notNull().default("house"),
+  /** Short PUBLIC label for external rooms, e.g. "Mia's place". Visitors see this and nothing else about it. */
+  locationLabel: text("location_label"),
+  /** Who may see address / hostContact / link (admins always can). See canSeeRoomDetails(). */
+  detailsVisibility: roomDetailsVisibility("details_visibility").notNull().default("staying_guests"),
+  address: text("address"),
+  /** Admin-only, free text */
+  hostContact: text("host_contact"),
+  /** Admin-only, e.g. the Airbnb listing */
+  link: text("link"),
   bedDescription: text("bed_description"),
   bathroom: text("bathroom"),
   dogFriendly: boolean("dog_friendly").notNull().default(false),
@@ -135,6 +165,11 @@ export const stays = pgTable("stays", {
   plusOneNotes: text("plus_one_notes"),
   guestNotes: text("guest_notes"),
   hostNotes: text("host_notes"),
+  /** guest requests: where they would like to stay */
+  preferredRoomId: integer("preferred_room_id").references(() => rooms.id, { onDelete: "set null" }),
+  staysElsewhere: boolean("stays_elsewhere").notNull().default(false),
+  elsewhereLabel: text("elsewhere_label"),
+  elsewhereAddress: text("elsewhere_address"),
   source: staySource("source").notNull().default("host"),
   decidedAt: ts("decided_at"),
   createdAt: ts("created_at").notNull().defaultNow(),
@@ -150,6 +185,8 @@ export const stayChangeRequests = pgTable("stay_change_requests", {
   proposedCancel: boolean("proposed_cancel").notNull().default(false),
   note: text("note"),
   status: changeStatus("status").notNull().default("pending"),
+  requestedById: integer("requested_by_id").references(() => users.id, { onDelete: "set null" }),
+  decidedAt: ts("decided_at"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
@@ -207,6 +244,7 @@ export const gameRequests = pgTable("game_requests", {
   eventId: integer("event_id").references(() => events.id, { onDelete: "set null" }),
   forDate: date("for_date", { mode: "string" }),
   note: text("note"),
+  decisionNote: text("decision_note"),
   status: gameRequestStatus("status").notNull().default("pending"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
@@ -296,4 +334,73 @@ export const choreCompletions = pgTable("chore_completions", {
   skipped: boolean("skipped").notNull().default(false),
   /** The scheduled day (yyyy-MM-dd) this completion satisfies; lets you finish a chore early. */
   forDate: date("for_date"),
+});
+
+/** "Also show to": specific people who may see a room's private details regardless of its visibility setting. */
+export const roomDetailViewers = pgTable(
+  "room_detail_viewers",
+  {
+    roomId: integer("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.roomId, t.userId] })],
+);
+
+/** Guest-portal RSVPs, per occurrence (one-off events use the event's own start). Replaces the old per-event event_attendees for new data. */
+export const eventRsvps = pgTable(
+  "event_rsvps",
+  {
+    id: serial("id").primaryKey(),
+    eventId: integer("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    occurrenceStart: ts("occurrence_start").notNull(),
+    rsvp: rsvp("rsvp").notNull().default("yes"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [unique("event_rsvps_uq").on(t.eventId, t.userId, t.occurrenceStart)],
+);
+
+/** Conversation thread on a request. Visible only to admins and the guest (and partner) it concerns. */
+export const requestComments = pgTable("request_comments", {
+  id: serial("id").primaryKey(),
+  subjectType: commentSubject("subject_type").notNull(),
+  subjectId: integer("subject_id").notNull(),
+  authorId: integer("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    href: text("href"),
+    readAt: ts("read_at"),
+    /** makes sends idempotent: one row per (user, dedupeKey) */
+    dedupeKey: text("dedupe_key"),
+    emailedAt: ts("emailed_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [unique("notifications_user_dedupe_uq").on(t.userId, t.dedupeKey)],
+);
+
+export const houseGuideSections = pgTable("house_guide_sections", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  sortOrder: integer("sort_order").notNull().default(0),
+  visibility: guideVisibility("visibility").notNull().default("staying_guests"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Tiny action log used for per-user rate limiting of visitor creates. */
+export const userActions = pgTable("user_actions", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
 });

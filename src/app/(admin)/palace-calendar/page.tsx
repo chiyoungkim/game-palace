@@ -19,7 +19,7 @@ export default async function PalaceCalendarPage({ searchParams }: { searchParam
   return (
     <>
       <PageHeader title="Palace calendar" subtitle="What's planned each day. Private stays are never shown here — this is the view visitors see." />
-      <PalaceCalendar items={items} month={month} view={view} today={today} basePath="/palace-calendar" />
+      <PalaceCalendar items={items} month={month} view={view} today={today} basePath="/palace-calendar" houseMax={(await ensureSettings()).maxOccupancy} />
     </>
   );
 }

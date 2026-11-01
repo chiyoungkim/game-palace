@@ -1,3 +1,4 @@
+import { DETAILS_GRACE_MS, canSeeRoomDetails, type DetailsRoom, type DetailsStay, type DetailsViewer } from "./room-access";
 import { buildPalaceItems, type PalaceInput, type PalaceItem } from "./palace";
 
 export interface VisitorGame {
@@ -77,4 +78,101 @@ export function buildVisitorEvent(
 ): VisitorEvent | null {
   if (!occ || occ.event.visibility !== "public" || occ.event.status !== "confirmed" || occ.status === "cancelled") return null;
   return { title: occ.title, kind: occ.event.kind, startAt: occ.startAt, endAt: occ.endAt, cancelled: false, recurring: occ.recurring, games: gameNames };
+}
+
+export interface MyStay {
+  id: number;
+  status: "approved" | "requested";
+  arriveAt: Date;
+  departAt: Date;
+  /** "Library Loft" (house room name), "Mia's place" (external public label) or "room TBD" */
+  place: string;
+  external: boolean;
+  /** Present ONLY when canSeeRoomDetails() allowed it for this viewer; otherwise null. */
+  details: { address: string | null; hostContact: string | null; link: string | null; mapsUrl: string | null } | null;
+}
+
+/**
+ * The signed-in visitor's own upcoming/current stays. Private room details are included only when
+ * canSeeRoomDetails() says so (approved stays only; requested stays never carry details).
+ */
+export function buildMyStays(
+  viewer: DetailsViewer,
+  stays: (DetailsStay & { id: number; arriveAt: Date })[],
+  rooms: (DetailsRoom & { name: string; kind: "house" | "external"; locationLabel: string | null; address: string | null; hostContact: string | null; link: string | null })[],
+  viewers: { roomId: number; userId: number }[],
+  now: Date,
+): MyStay[] {
+  const roomById = new Map(rooms.map((r) => [r.id, r]));
+  return stays
+    .filter((s) => (s.guestId === viewer.id || s.partnerGuestId === viewer.id) && (s.status === "approved" || s.status === "requested") && s.departAt.getTime() + DETAILS_GRACE_MS >= now.getTime())
+    .sort((a, b) => a.arriveAt.getTime() - b.arriveAt.getTime())
+    .map((s) => {
+      const room = s.roomId ? roomById.get(s.roomId) : undefined;
+      const external = room?.kind === "external";
+      const place = !room ? "room TBD" : external ? room.locationLabel?.trim() || room.name : room.name;
+      const allowed = !!room && external && s.status === "approved" && canSeeRoomDetails(viewer, room, stays, viewers, now);
+      const address = allowed ? room.address : null;
+      return {
+        id: s.id,
+        status: s.status as "approved" | "requested",
+        arriveAt: s.arriveAt,
+        departAt: s.departAt,
+        place,
+        external,
+        details: allowed
+          ? { address, hostContact: room.hostContact, link: room.link, mapsUrl: address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : null }
+          : null,
+      };
+    });
+}
+
+export interface SharedPlace {
+  roomId: number;
+  label: string;
+  details: { address: string | null; hostContact: string | null; link: string | null; mapsUrl: string | null };
+  /** public approved stays only, first names */
+  stays: { names: string; arriveAt: Date; departAt: Date }[];
+}
+
+/**
+ * "Places shared with you": external rooms whose private details this viewer may see (explicit "Also show to",
+ * everyone_signed_in, ...) but where they are not already shown through "Your stays". Only rooms with a current or
+ * upcoming (next 60 days) approved PUBLIC stay are listed; private stays are never included.
+ */
+export function buildSharedPlaces(
+  viewer: DetailsViewer,
+  stays: (DetailsStay & { id: number; arriveAt: Date; visibility: string })[],
+  rooms: (DetailsRoom & { name: string; kind: "house" | "external"; locationLabel: string | null; address: string | null; hostContact: string | null; link: string | null })[],
+  viewers: { roomId: number; userId: number }[],
+  userNames: Map<number, string>,
+  now: Date,
+): SharedPlace[] {
+  const first = (id: number | null) => (id ? (userNames.get(id) ?? "Someone").trim().split(/\s+/)[0] : null);
+  const horizon = now.getTime() + 60 * 86400_000;
+  const out: SharedPlace[] = [];
+  for (const room of rooms) {
+    if (room.kind !== "external") continue;
+    if (!canSeeRoomDetails(viewer, room, stays, viewers, now)) continue;
+    const mine = stays.some(
+      (s) => s.roomId === room.id && (s.guestId === viewer.id || s.partnerGuestId === viewer.id) && (s.status === "approved" || s.status === "requested") && s.departAt.getTime() + DETAILS_GRACE_MS >= now.getTime(),
+    );
+    if (mine) continue; // already in "Your stays"
+    const there = stays
+      .filter((s) => s.roomId === room.id && s.status === "approved" && s.visibility === "public" && s.departAt.getTime() >= now.getTime() && s.arriveAt.getTime() <= horizon)
+      .sort((a, b) => a.arriveAt.getTime() - b.arriveAt.getTime());
+    if (there.length === 0) continue;
+    out.push({
+      roomId: room.id,
+      label: room.locationLabel?.trim() || room.name,
+      details: {
+        address: room.address,
+        hostContact: room.hostContact,
+        link: room.link,
+        mapsUrl: room.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(room.address)}` : null,
+      },
+      stays: there.map((s) => ({ names: [first(s.guestId), first(s.partnerGuestId)].filter(Boolean).join(" & "), arriveAt: s.arriveAt, departAt: s.departAt })),
+    });
+  }
+  return out;
 }

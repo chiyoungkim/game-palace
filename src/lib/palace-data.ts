@@ -1,5 +1,5 @@
 import { getDb, schema } from "@/db";
-import { loadHouse } from "./data";
+import { loadHouse, stayPlace } from "./data";
 import { expandEvents } from "./occurrences";
 import type { PalaceInput } from "./palace";
 
@@ -24,7 +24,9 @@ export async function loadPalaceInput(range: { from: Date; to: Date }): Promise<
         visibility: o.event.visibility,
         originalStart: o.originalStart,
       })),
-      stays: house.stays.map((s) => ({
+      stays: house.stays.map((s) => {
+        const where = stayPlace(s.roomId, house.roomById);
+        return {
         id: s.id,
         status: s.status,
         visibility: s.visibility,
@@ -32,7 +34,10 @@ export async function loadPalaceInput(range: { from: Date; to: Date }): Promise<
         departAt: s.departAt,
         guestName: house.userById.get(s.guestId)?.name ?? "Someone",
         partnerName: s.partnerGuestId ? house.userById.get(s.partnerGuestId)?.name : null,
-      })),
+        location: s.roomId ? where.label : null,
+        place: where.place,
+        };
+      }),
       availability: house.availability,
       reservations: reqs.map((r) => ({ id: r.id, gameId: r.gameId, gameName: gameById.get(r.gameId)?.name ?? "A game", kind: r.kind, status: r.status, forDate: r.forDate })),
     },

@@ -1,0 +1,65 @@
+import { regenerateCalendarToken, saveProfile } from "@/app/actions/portal";
+import { ActionForm, ConfirmButton, Submit } from "@/components/client";
+import { Check, Field, Section } from "@/components/ui";
+import { requireUserPage } from "@/lib/authz";
+import { appUrl } from "@/lib/email";
+import { CATEGORY_LABEL, type NotifyCategory } from "@/lib/notify";
+import { loadProfile } from "@/lib/portal-data";
+
+export const metadata = { title: "Profile · Game Palace" };
+
+const GUEST_CATS: NotifyCategory[] = ["decisions", "comments", "reminders"];
+const ADMIN_CATS: NotifyCategory[] = ["requests", "digest"];
+
+export default async function Profile() {
+  const user = await requireUserPage();
+  const p = await loadProfile({ id: user.id, role: user.role, name: user.name });
+  if (!p) return null;
+  const u = p.user;
+  const cats = user.role === "admin" ? [...GUEST_CATS, ...ADMIN_CATS] : GUEST_CATS;
+  const feed = `${appUrl()}/api/calendar/me/${u.calendarToken}`;
+  return (
+    <div className="space-y-5">
+      <h1 className="text-2xl font-semibold text-walnut sm:text-3xl">Profile</h1>
+      <ActionForm action={saveProfile} className="space-y-5" data-testid="profile-form">
+        <Section title="About you">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Name"><input className="input" name="name" defaultValue={u.name} required maxLength={80} /></Field>
+            <Field label="Phone"><input className="input" name="phone" type="tel" defaultValue={u.phone ?? ""} /></Field>
+            <Field label="Dietary notes"><input className="input" name="dietaryNotes" defaultValue={u.dietaryNotes ?? ""} /></Field>
+            <Field label="Preferred room">
+              <select className="input" name="preferredRoomId" defaultValue={u.preferredRoomId ?? ""}>
+                <option value="">No preference</option>
+                {p.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+            </Field>
+          </div>
+          <div className="mt-3 space-y-1">
+            <Check name="petAllergy" label="I'm allergic to pets" defaultChecked={u.petAllergy} />
+            <Check name="hasDog" label="I have a dog" defaultChecked={u.hasDog} />
+          </div>
+          <Field label="Dog details (name, size, quirks)" className="mt-3"><input className="input" name="dogNotes" defaultValue={u.dogNotes ?? ""} /></Field>
+          <p className="mt-3 text-sm text-muted">Partner: {p.partner ?? "none linked"}. {p.partner ? "" : "Ask the hosts to link you."} Partners are managed by the hosts.</p>
+        </Section>
+        <Section title="Email me about">
+          <p className="mb-2 text-xs text-muted">You always get these in the app. Untick to stop the emails.</p>
+          <div className="space-y-1">
+            {cats.map((c) => <input key={`h${c}`} type="hidden" name={`shown_${c}`} value="1" />)}
+            {cats.map((c) => <Check key={c} name={`notify_${c}`} label={CATEGORY_LABEL[c]} defaultChecked={u.notifyPrefs[c] !== false} />)}
+          </div>
+        </Section>
+        <Section title="My calendar feed">
+          <Check name="calendarIncludePublicEvents" label="Include all public Palace events (not only the ones I RSVP to)" defaultChecked={u.calendarIncludePublicEvents} />
+        </Section>
+        <Submit pendingText="Saving…">Save profile</Submit>
+      </ActionForm>
+      <Section title="Your personal calendar link">
+        <p className="text-sm text-muted">Subscribe in Google Calendar or Apple Calendar to see your stays and the events you RSVP to. Keep this link private.</p>
+        <input readOnly className="input mt-2 font-mono text-xs" value={feed} aria-label="Calendar feed URL" data-testid="feed-url" />
+        <form action={regenerateCalendarToken} className="mt-2">
+          <ConfirmButton message="Make a new link? The old one will stop working." className="btn btn-sm">Make a new link</ConfirmButton>
+        </form>
+      </Section>
+    </div>
+  );
+}

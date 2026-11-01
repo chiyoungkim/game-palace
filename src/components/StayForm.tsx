@@ -48,9 +48,18 @@ export function StayForm({ house, stay, defaults }: { house: House; stay?: Stay;
         <Field label="Room">
           <select name="roomId" className="input" defaultValue={stay?.roomId ?? ""}>
             <option value="">Unassigned</option>
-            {rooms.map((r) => (
-              <option key={r.id} value={r.id}>{r.name} (sleeps {r.sleeps}{r.dogFriendly ? ", dog-friendly" : ""})</option>
-            ))}
+            <optgroup label="In the house">
+              {rooms.filter((r) => r.kind === "house").map((r) => (
+                <option key={r.id} value={r.id}>{r.name} (sleeps {r.sleeps}{r.dogFriendly ? ", dog-friendly" : ""})</option>
+              ))}
+            </optgroup>
+            {rooms.some((r) => r.kind === "external") && (
+              <optgroup label="Elsewhere">
+                {rooms.filter((r) => r.kind === "external").map((r) => (
+                  <option key={r.id} value={r.id}>📍 {r.name} ({r.locationLabel ?? "external"}{r.sleeps != null ? `, sleeps ${r.sleeps}` : ""})</option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </Field>
         <Field label="Visibility" hint="Private stays never appear on the shared Palace calendar.">

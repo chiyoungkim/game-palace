@@ -30,13 +30,17 @@ export interface StayLike {
   dogCount: number;
   /** True when anyone in the party has a pet allergy. */
   petAllergy: boolean;
+  /** True when the stay is in an external room (not in the house). Such stays never count toward house capacity, dogs or allergies. */
+  external?: boolean;
 }
 
 export interface RoomLike {
   id: number;
   name?: string;
-  sleeps: number;
+  /** null = unknown/unlimited (external rooms) */
+  sleeps: number | null;
   dogFriendly: boolean;
+  kind?: "house" | "external";
 }
 
 export interface AvailabilityLike {
