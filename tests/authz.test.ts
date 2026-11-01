@@ -34,7 +34,7 @@ describe("authorization audit (static)", () => {
       expect(src, p).toMatch(/await requireUserPage\(\)/);
       // visitor pages must never import the raw admin loaders
       expect(src, p).not.toMatch(/requireAdmin/);
-      expect(src, p).not.toMatch(/from "@\/app\/actions\/(stays|people|house|events|library|requests|guide|chores|import)"/);
+      expect(src, p).not.toMatch(/from "@\/app\/actions\/(stays|people|house|events|library|requests|guide|chores|import|polls|kitchen|private-notes|expansions|errors|backups|calendar)"/);
     }
   });
   it("visitor API routes check the session themselves", () => {
@@ -53,7 +53,7 @@ describe("authorization audit (static)", () => {
       while ((m = re.exec(src))) {
         count++;
         if (f === "portal.ts") expect(m[3], `${f}:${m[1]}`).toMatch(/^(const user = )?await requireUser\(\);$/);
-        else expect(m[3], `${f}:${m[1]}`).toBe("await requireAdmin();");
+        else expect(m[3], `${f}:${m[1]}`).toMatch(/^(const \w+ = )?await requireAdmin\(\);$/);
       }
       expect(src).not.toMatch(/export (const|let|function (?!async))/);
     }
@@ -150,6 +150,13 @@ describe("authorization (behavioural)", () => {
     const imp = await import("@/app/actions/import");
     const reqs = await import("@/app/actions/requests");
     const guide = await import("@/app/actions/guide");
+    const notes = await import("@/app/actions/private-notes");
+    const kitchen = await import("@/app/actions/kitchen");
+    const expansions = await import("@/app/actions/expansions");
+    const polls = await import("@/app/actions/polls");
+    const errs = await import("@/app/actions/errors");
+    const backupsAct = await import("@/app/actions/backups");
+    const calAct = await import("@/app/actions/calendar");
     const calls: Promise<unknown>[] = [
       reqs.decideStayRequest(null, fd({ id: "1", decision: "approved" })),
       reqs.decideChangeRequest(null, fd({ id: "1", decision: "approved" })),
@@ -180,6 +187,26 @@ describe("authorization (behavioural)", () => {
       imp.importBggRows(null, fd({ row: JSON.stringify({ bggId: null, name: "Hack game 3", minPlayers: null, maxPlayers: null, playTimeMinutes: null, complexity: null }) })),
       imp.previewBggCsv(null, fd({})),
       imp.fillFromBgg(),
+      notes.saveAdminNotes(null, fd({ id: String(ids.Vic), adminNotes: "x" })),
+      notes.addFavorite(null, fd({ userId: String(ids.Vic), category: "snack", item: "x" })),
+      notes.deleteFavorite(fd({ id: "1" })),
+      kitchen.saveRecipe(null, fd({ name: "x" })),
+      kitchen.generateGroceryList(null, fd({ weekStart: "2026-11-02" })),
+      kitchen.saveStaples(null, fd({ staples: "milk" })),
+      expansions.applyExpansionLinks(null, fd({ link: "1:2" })),
+      expansions.linkExpansionsFromBgg(),
+      polls.createPoll(null, fd({ title: "x", kind: "options", labels: "a\nb" })),
+      polls.decidePollProposal(null, fd({ id: "1", decision: "approved" })),
+      polls.closePollAction(null, fd({ id: "1" })),
+      polls.schedulePollAction(null, fd({ id: "1", optionId: "1" })),
+      polls.cancelPollAction(fd({ id: "1" })),
+      errs.resolveErrorAction(fd({ id: "1" })),
+      errs.resolveAllErrorsAction(),
+      backupsAct.backupNow(),
+      calAct.syncCalendarNow(),
+      calAct.disconnectGoogleCalendar(),
+      calAct.shareGoogleCalendar(null, fd({ email: "ada@example.com" })),
+      calAct.setCalendarChores(null, fd({ includeChores: "on" })),
     ];
     const results = await Promise.allSettled(calls);
     results.forEach((r, i) => {

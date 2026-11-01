@@ -6,11 +6,14 @@ import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireAdmin } from "@/lib/forms";
 import { bggFindByName, fetchBggThings, mergeMissing } from "@/lib/bgg";
+import { bggBaseOf, resolveParents, suggestExpansionLinks } from "@/lib/expansions";
 import { filterRows, isDuplicate, parseCollection, type CollectionRow } from "@/lib/bggcsv";
 import { checkbox, type ActionState } from "@/lib/forms";
 
 export interface PreviewRow extends CollectionRow {
   duplicate: boolean;
+  /** Suggested base game for an expansion: exact when it came from BGG data, otherwise a name match. */
+  parent?: { name: string; bggId: number | null; exact: boolean };
 }
 
 const MAX_CSV = 3 * 1024 * 1024;
@@ -27,11 +30,53 @@ export async function previewBggCsv(_prev: ActionState, fd: FormData): Promise<A
   const db = await getDb();
   const existing = await db.select({ bggId: schema.games.bggId, name: schema.games.name }).from(schema.games);
   const preview: PreviewRow[] = rows.map((r) => ({ ...r, duplicate: isDuplicate(r, existing) }));
+  await suggestParents(preview);
   if (preview.length === 0) return { error: "No games matched. Try “include games I don't own” or “include expansions”." };
   return { ok: true, data: { rows: preview.slice(0, 1500) } };
 }
 
+/** Fill `parent` on expansion rows: exact via BGG data when BGG_API_TOKEN is set, else by name prefix. */
+async function suggestParents(rows: PreviewRow[]) {
+  const db = await getDb();
+  const have = await db.select().from(schema.games);
+  const bases = [
+    ...have.filter((g) => !g.isExpansion).map((g) => ({ name: g.name, bggId: g.bggId })),
+    ...rows.filter((r) => !r.expansion).map((r) => ({ name: r.name, bggId: r.bggId })),
+  ];
+  const token = process.env.BGG_API_TOKEN;
+  const ids = rows.filter((r) => r.expansion && r.bggId != null).map((r) => r.bggId as number).slice(0, 100);
+  if (token && ids.length) {
+    try {
+      const things = await fetchBggThings(ids, token);
+      const known = new Set(bases.map((b) => b.bggId).filter((x): x is number => x != null));
+      for (const r of rows) {
+        if (!r.expansion || r.bggId == null) continue;
+        const baseBgg = bggBaseOf((things.get(r.bggId)?.baseBggIds ?? []).map((id) => ({ id, inbound: true })), known);
+        const base = baseBgg != null ? bases.find((b) => b.bggId === baseBgg) : undefined;
+        if (base) r.parent = { name: base.name, bggId: base.bggId, exact: true };
+      }
+    } catch {
+      // BGG unavailable: fall back to names below
+    }
+  }
+  const pseudo = [
+    ...bases.map((b, i) => ({ id: i + 1, name: b.name, parentGameId: null as number | null, isExpansion: false })),
+    ...rows.filter((r) => r.expansion && !r.parent).map((r, i) => ({ id: -(i + 1), name: r.name, parentGameId: null as number | null, isExpansion: true })),
+  ];
+  const sug = suggestExpansionLinks(pseudo);
+  const todo = rows.filter((r) => r.expansion && !r.parent);
+  for (const sgg of sug) {
+    if (sgg.gameId >= 0) continue;
+    const row = todo[-sgg.gameId - 1];
+    const base = bases[sgg.parentId - 1];
+    if (row && base) row.parent = { name: base.name, bggId: base.bggId, exact: false };
+  }
+}
+
 const rowSchema = z.object({
+  expansion: z.boolean().default(false),
+  parentBggId: z.number().int().positive().nullable().default(null),
+  parentName: z.string().trim().max(200).nullable().default(null),
   bggId: z.number().int().positive().nullable(),
   name: z.string().trim().min(1).max(200),
   minPlayers: z.number().int().positive().nullable(),
@@ -62,7 +107,13 @@ export async function importBggRows(_prev: ActionState, fd: FormData): Promise<A
     else fresh.push(r);
   }
   if (fresh.length) {
-    await db.insert(schema.games).values(fresh.map((r) => ({ ...r, kind: "board" as const, tags: [] as string[] })));
+    const inserted = await db
+      .insert(schema.games)
+      .values(fresh.map((r) => ({ bggId: r.bggId, name: r.name, minPlayers: r.minPlayers, maxPlayers: r.maxPlayers, playTimeMinutes: r.playTimeMinutes, complexity: r.complexity, isExpansion: r.expansion, kind: "board" as const, tags: [] as string[] })))
+      .returning({ id: schema.games.id, bggId: schema.games.bggId, name: schema.games.name, isExpansion: schema.games.isExpansion });
+    const everyone = [...(await db.select({ id: schema.games.id, bggId: schema.games.bggId, name: schema.games.name, isExpansion: schema.games.isExpansion }).from(schema.games))];
+    const links = resolveParents(fresh.map((r, i) => ({ id: inserted[i].id, expansion: r.expansion, parentBggId: r.parentBggId, parentName: r.parentName })), everyone);
+    for (const l of links) await db.update(schema.games).set({ parentGameId: l.parentId }).where(eq(schema.games.id, l.id));
   }
   revalidatePath("/", "layout");
   return { ok: true, message: `Imported ${fresh.length} game${fresh.length === 1 ? "" : "s"}${skipped ? `, skipped ${skipped} duplicate${skipped === 1 ? "" : "s"}` : ""}.` };

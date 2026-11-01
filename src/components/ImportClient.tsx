@@ -16,6 +16,8 @@ function CsvImport() {
   const rows = ((preview?.data as { rows?: PreviewRow[] } | undefined)?.rows ?? []) as PreviewRow[];
   const [checked, setChecked] = useState<Record<number, boolean>>({});
   const isOn = (i: number, r: PreviewRow) => checked[i] ?? !r.duplicate;
+  const [link, setLink] = useState<Record<number, boolean>>({});
+  const linkOn = (i: number, r: PreviewRow) => !!r.parent && (link[i] ?? r.parent.exact);
   return (
     <div className="space-y-4">
       <form action={previewAction} className="space-y-3">
@@ -25,7 +27,7 @@ function CsvImport() {
           <p className="mt-1 text-xs text-muted">On BoardGameGeek open your collection, choose “Export collection” (CSV). No API token needed.</p>
         </div>
         <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" name="includeUnowned" className="size-4 accent-brand" /> Include games I don&apos;t own (wishlist, previously owned…)</label>
-        <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" name="includeExpansions" className="size-4 accent-brand" /> Include expansions</label>
+        <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" name="includeExpansions" defaultChecked className="size-4 accent-brand" /> Include expansions (stacked behind their base game)</label>
         <Submit pendingText="Reading…">Preview</Submit>
         <Msg state={preview?.error ? preview : null} />
       </form>
@@ -46,10 +48,17 @@ function CsvImport() {
                     <td className="p-2">
                       <input type="checkbox" className="size-4 accent-brand" aria-label={`Import ${r.name}`} checked={isOn(i, r)} onChange={(e) => setChecked((c) => ({ ...c, [i]: e.target.checked }))} />
                       {isOn(i, r) && (
-                        <input type="hidden" name="row" value={JSON.stringify({ bggId: r.bggId, name: r.name, minPlayers: r.minPlayers, maxPlayers: r.maxPlayers, playTimeMinutes: r.playTimeMinutes, complexity: r.complexity })} />
+                        <input type="hidden" name="row" value={JSON.stringify({ bggId: r.bggId, name: r.name, minPlayers: r.minPlayers, maxPlayers: r.maxPlayers, playTimeMinutes: r.playTimeMinutes, complexity: r.complexity, expansion: r.expansion, parentBggId: linkOn(i, r) ? r.parent?.bggId ?? null : null, parentName: linkOn(i, r) ? r.parent?.name ?? null : null })} />
                       )}
                     </td>
-                    <td className="p-2 font-medium">{r.name}{r.duplicate && <span className="badge ml-2 bg-muted/20 text-muted">duplicate</span>}{r.expansion && <span className="badge ml-2 bg-plum/15 text-plum">expansion</span>}</td>
+                    <td className="p-2 font-medium">{r.name}{r.duplicate && <span className="badge ml-2 bg-muted/20 text-muted">duplicate</span>}{r.expansion && <span className="badge ml-2 bg-plum/15 text-plum">expansion</span>}
+                      {r.parent && (
+                        <label className="mt-1 flex items-center gap-1.5 text-xs font-normal text-muted" data-testid="parent-suggestion">
+                          <input type="checkbox" className="size-4 accent-brand" checked={linkOn(i, r)} onChange={(e) => setLink((c) => ({ ...c, [i]: e.target.checked }))} />
+                          Stack behind <b>{r.parent.name}</b> {r.parent.exact ? "(exact, from BGG)" : "(name match: please confirm)"}
+                        </label>
+                      )}
+                    </td>
                     <td className="p-2">{r.minPlayers ? `${r.minPlayers}${r.maxPlayers && r.maxPlayers !== r.minPlayers ? `-${r.maxPlayers}` : ""}` : "—"}</td>
                     <td className="p-2">{r.playTimeMinutes ? `${r.playTimeMinutes} min` : "—"}</td>
                     <td className="p-2">{r.complexity ? `${r.complexity}/5` : "—"}</td>

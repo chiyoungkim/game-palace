@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
+import { resolveGameTarget } from "@/lib/expansions-data";
 import { requireUser, type SessionUser } from "@/lib/authz";
 import type { AvOptions } from "@/lib/availability";
 import { ensureSettings, loadHouse, partySizeOf } from "@/lib/data";
@@ -337,7 +338,9 @@ export async function requestGame(_prev: ActionState, fd: FormData): Promise<Act
   if (!parsed.ok) return { error: parsed.error };
   const d = parsed.data;
   const db = await getDb();
-  const game = (await db.select().from(schema.games).where(eq(schema.games.id, d.gameId as number)))[0];
+  const target = await resolveGameTarget(d.gameId as number, fd.getAll("expansionIds").map(Number).filter((n) => Number.isInteger(n) && n > 0));
+  if (!target) return { error: "Game not found." };
+  const game = (await db.select().from(schema.games).where(eq(schema.games.id, target.gameId)))[0];
   if (!game) return { error: "Game not found." };
   let forDate = d.forDate;
   let stayId: number | null = null;
@@ -349,7 +352,7 @@ export async function requestGame(_prev: ActionState, fd: FormData): Promise<Act
   if (d.kind === "reserve" && !forDate) return { error: "Choose a date to reserve the game for." };
   if (d.kind === "suggest") forDate = null;
   if (!(await allowCreate(user.id, "game_request"))) return { error: RATE_LIMIT_MESSAGE };
-  const [row] = await db.insert(schema.gameRequests).values({ gameId: game.id, requestedById: user.id, kind: d.kind, stayId, forDate, note: d.note, status: "pending" }).returning({ id: schema.gameRequests.id });
+  const [row] = await db.insert(schema.gameRequests).values({ gameId: game.id, expansionIds: target.expansionIds, requestedById: user.id, kind: d.kind, stayId, forDate, note: d.note, status: "pending" }).returning({ id: schema.gameRequests.id });
   await notifyAdmins({ kind: "game", category: "requests", title: `${user.name.split(/\s+/)[0]} ${d.kind === "reserve" ? "wants to reserve" : "suggests"} ${game.name}`, href: "/requests", dedupeKey: `request:game:${row.id}` });
   refresh();
   return { ok: true, message: d.kind === "reserve" ? "Reservation requested." : "Suggestion sent." };
@@ -424,4 +427,94 @@ export async function markAllNotificationsRead() {
   const ids = unread.filter((n) => !n.readAt).map((n) => n.id);
   if (ids.length) await db.update(schema.notifications).set({ readAt: new Date() }).where(inArray(schema.notifications.id, ids));
   refresh();
+}
+
+/* ---------------- polls ---------------- */
+
+import { canViewPoll, canVote } from "@/lib/polls";
+
+async function pollContext(user: { id: number; role: "admin" | "visitor" }, pollId: number) {
+  const db = await getDb();
+  const poll = (await db.select().from(schema.polls).where(eq(schema.polls.id, pollId)))[0];
+  if (!poll) return null;
+  const invitees = (await db.select().from(schema.pollInvitees).where(eq(schema.pollInvitees.pollId, pollId))).map((i) => i.userId);
+  if (!canViewPoll(user, poll, invitees)) return null;
+  return { poll, invitees };
+}
+
+export async function voteOnPoll(fd: FormData) {
+  const user = await requireUser();
+  const parsed = parseForm(z.object({ pollId: idField.refine((v) => v != null), optionId: idField.refine((v) => v != null), answer: z.enum(["yes", "if_need_be", "no", "clear"]) }), fd);
+  if (!parsed.ok) return;
+  const ctx = await pollContext(user, parsed.data.pollId as number);
+  if (!ctx || !canVote(user, ctx.poll, ctx.invitees, new Date())) return;
+  const db = await getDb();
+  const option = (await db.select().from(schema.pollOptions).where(eq(schema.pollOptions.id, parsed.data.optionId as number)))[0];
+  if (!option || option.pollId !== ctx.poll.id) return;
+  const { answer } = parsed.data;
+  await db.delete(schema.pollVotes).where(and(eq(schema.pollVotes.optionId, option.id), eq(schema.pollVotes.userId, user.id)));
+  if (answer !== "clear") await db.insert(schema.pollVotes).values({ pollId: ctx.poll.id, optionId: option.id, userId: user.id, answer });
+  refresh();
+}
+
+const proposePollForm = z.object({
+  title: reqStr("Title").pipe(z.string().max(120)),
+  description: text,
+  kind: z.enum(["dates", "options"]),
+  eventKind: z.enum(["game_night", "dnd", "party", "activity", "other"]).default("game_night"),
+  labels: text,
+});
+
+/** A visitor suggests a poll. It sits in the admin requests inbox until approved; only then does it open for voting. */
+export async function proposePoll(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  const parsed = parseForm(proposePollForm, fd);
+  if (!parsed.ok) return { error: parsed.error };
+  const d = parsed.data;
+  const { timezone } = await ensureSettings();
+  const opts: { startAt: Date | null; endAt: Date | null; label: string | null }[] = [];
+  if (d.kind === "dates") {
+    const starts = fd.getAll("slotStart").map(String);
+    const ends = fd.getAll("slotEnd").map(String);
+    for (let i = 0; i < starts.length; i++) {
+      if (!starts[i]) continue;
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(starts[i]) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(ends[i] ?? "")) return { error: "Each date needs a start and an end." };
+      const startAt = parseLocalInput(starts[i], timezone);
+      const endAt = parseLocalInput(ends[i], timezone);
+      if (endAt <= startAt) return { error: "A date ends before it starts." };
+      if (startAt.getTime() < Date.now() - 3600_000) return { error: "One of those dates is in the past." };
+      opts.push({ startAt, endAt, label: null });
+    }
+    opts.sort((a, b) => a.startAt!.getTime() - b.startAt!.getTime());
+  } else {
+    for (const line of (d.labels ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) opts.push({ startAt: null, endAt: null, label: line.slice(0, 120) });
+  }
+  if (opts.length < 2) return { error: "Add at least two options to vote on." };
+  if (opts.length > 12) return { error: "Please keep it to 12 options or fewer." };
+  if (!(await allowCreate(user.id, "poll_proposal"))) return { error: RATE_LIMIT_MESSAGE };
+  const db = await getDb();
+  const [poll] = await db.insert(schema.polls).values({ title: d.title, description: d.description?.slice(0, 1000) ?? null, kind: d.kind, eventKind: d.eventKind, createdById: user.id, audience: "everyone_signed_in", status: "proposed" }).returning();
+  await db.insert(schema.pollOptions).values(opts.map((o, i) => ({ pollId: poll.id, ...o, sortOrder: i })));
+  await notifyAdmins({ kind: "poll", category: "requests", title: `${user.name.split(/\s+/)[0]} suggested a poll: ${d.title}`, href: "/requests", dedupeKey: `request:poll:${poll.id}` });
+  refresh();
+  return { ok: true, message: "Sent! The hosts will open it for voting." };
+}
+
+export async function addPollComment(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  const parsed = parseForm(z.object({ pollId: idField.refine((v) => v != null), body: reqStr("Message").pipe(z.string().max(1000, "Keep messages under 1000 characters")) }), fd);
+  if (!parsed.ok) return { error: parsed.error };
+  const ctx = await pollContext(user, parsed.data.pollId as number);
+  if (!ctx || ctx.poll.status === "proposed" || ctx.poll.status === "cancelled") return { error: "Not found." };
+  if (!(await allowCreate(user.id, "comment"))) return { error: RATE_LIMIT_MESSAGE };
+  const db = await getDb();
+  const [row] = await db.insert(schema.requestComments).values({ subjectType: "poll", subjectId: ctx.poll.id, authorId: user.id, body: parsed.data.body }).returning({ id: schema.requestComments.id });
+  const first = user.name.split(/\s+/)[0];
+  if (user.role === "admin") {
+    if (ctx.poll.createdById && ctx.poll.createdById !== user.id) await notifyUser(ctx.poll.createdById, { kind: "comment", category: "comments", title: `${first} commented on ${ctx.poll.title}`, body: parsed.data.body, href: `/welcome/polls/${ctx.poll.id}`, dedupeKey: `comment:${row.id}` });
+  } else {
+    await notifyAdmins({ kind: "comment", category: "comments", title: `${first} commented on poll: ${ctx.poll.title}`, body: parsed.data.body, href: `/polls/${ctx.poll.id}`, dedupeKey: `comment:${row.id}` }, { exceptUserId: user.id });
+  }
+  refresh();
+  return { ok: true, message: "Sent." };
 }

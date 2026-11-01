@@ -49,6 +49,8 @@ Stop the dev server before running migrate/seed (PGlite allows one process at a 
 | `BLOB_READ_WRITE_TOKEN` | optional | Store uploaded game box photos in Vercel Blob (otherwise `./public/uploads`) |
 | `BGG_API_TOKEN` | optional | Enables "Find on BGG" and "Fill details from BGG" (BoardGameGeek XML API2, Bearer token) |
 | `RESEND_API_KEY` / `EMAIL_FROM` | optional | Turns on email notifications through [Resend](https://resend.com), e.g. `EMAIL_FROM="Game Palace <palace@yourdomain.com>"`. Without both, the app only uses the in-app notification bell and never errors |
+| `APP_ENCRYPTION_KEY` | for Google Calendar sync | 32-byte key (64 hex characters or base64) that encrypts the saved Google refresh token. See "Two-way Google Calendar sync" |
+| `BACKUP_ENCRYPTION_KEY` | production | 32-byte key (64 hex characters or base64) that encrypts the daily backups. Without it no backups are made and you get an alert. See "Backups" |
 | `CRON_SECRET` | production | Random string. Vercel sends it as `Authorization: Bearer ...` to `/api/cron/daily`; the route refuses anything else. Without it the daily job simply never runs |
 
 ## Who can sign in (roles)
@@ -135,6 +137,61 @@ Email is optional. Everything also appears in the in-app bell (`/notifications`)
 
 Emails are plain text with one link back to the app (built from `APP_URL`). A failed send never breaks a request: the in-app notice is still created.
 
+## Error alerts
+
+Nothing to sign up for. Errors from the server, the browser and the daily jobs are recorded (messages are scrubbed of emails and tokens; request bodies and cookies are never stored) and grouped by cause under **Settings > Errors**. You get a bell notification (and an email if Resend is set up) the first time something breaks, again if it comes back after you marked it resolved, and at most once an hour otherwise. The daily digest says how many errors happened in the last 24 hours, and the dashboard shows a red line while any are unresolved.
+
+## Backups
+
+Every day (inside the existing daily cron, so no extra cron entry) the app exports every table to JSON, gzips it, encrypts it with AES-256-GCM and uploads it to Vercel Blob under a random path. It keeps the last 14 days, 8 Sundays and 12 first-of-the-month backups and removes the rest. See them, download one (decrypted for you) or press **Back up now** at **Settings > Backups**.
+
+**One-time setup**
+
+1. Make a key. In PowerShell (or any terminal with Node):
+   `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
+2. Vercel > your project > Settings > Environment Variables: add `BACKUP_ENCRYPTION_KEY` with that value (Production), then redeploy.
+3. **Save a copy of the key in your password manager.** Without it the backups cannot be read, by you or anyone else. If the key is missing the app makes no backup and sends you an alert.
+4. Vercel Blob must be connected to the project (it already is for game photos).
+
+**Restore into a new Neon database or branch** (never over live data)
+
+1. In Neon create a new, empty branch or database and copy its connection string.
+2. In the project folder put it in `.env` as `DATABASE_URL=...`.
+3. Download the backup from Settings > Backups (that file is already decrypted), then run:
+   `npm run db:restore -- C:\path\to\game-palace-backup-2026-11-01.json.gz`
+   If you have the raw encrypted file instead, set `BACKUP_ENCRYPTION_KEY` and add `--decrypt`.
+4. The script migrates the empty database to the backup's schema version, inserts every table in the right order and fixes the id counters. It refuses a database that already has rows unless you add `--force`.
+5. Point Vercel's `DATABASE_URL` at the new database and redeploy.
+
+`npm run db:export` writes a plain (unencrypted) JSON dump of the local or configured database, for your own use.
+
+## Polls
+
+Admins create polls at **Polls** (dates or free options, optional deadline, everyone or chosen people). Friends vote Yes / If need be / No on **Polls** in their portal, or suggest a poll that lands in your Requests inbox. **Close and schedule** turns the winning date into an event and RSVPs the people who said yes. Open polls past their deadline close in the daily job, and people who have not voted get one reminder.
+
+## Two-way Google Calendar sync
+
+Admins can connect a dedicated calendar called **Game Palace** in Google Calendar. The app creates that calendar itself and only has access to calendars it created, not the rest of your Google Calendar (permission `calendar.app.created`).
+
+- App to Google: approved stays ("Alex · Library Loft"), confirmed events (each date on its own), away / not hosting blocks, and optionally chores as all-day items. Window: 30 days back to 180 days ahead.
+- Google to app: moving or deleting an event or an away block in Google changes it in the app. Stays are controlled by the app: edit or delete one in Google and it is put back, and admins get a notice. Deleting a chore day in Google means "skip this time". New events you add to the Game Palace calendar in Google are imported as admins-only events; a title starting "Away" or a plane becomes an away block, "Not hosting" a not-hosting block. A repeating event keeps its repeat rule when it maps to weekly / every 2 weeks / monthly; otherwise it is brought in as dated copies for the next 180 days. Either way the Google series is replaced by one event per date, owned by the app.
+- If both sides changed the same thing, the later edit wins and **Settings > Google Calendar** logs it.
+- Your ICS feed keeps working as before.
+
+**One-time setup (about 10 minutes, after Google sign-in already works)**
+
+1. Google Cloud Console, same project as sign-in: **APIs & Services > Library > Google Calendar API > Enable**.
+2. **OAuth consent screen (Google Auth platform) > Data access > Add or remove scopes**: add `https://www.googleapis.com/auth/calendar.app.created` and save.
+3. **Credentials > your OAuth client > Authorized redirect URIs**: add `https://<your-vercel-domain>/api/google-calendar/callback` (and `http://localhost:3000/api/google-calendar/callback` for local testing).
+4. Make an encryption key (PowerShell): `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. In Vercel add it as `APP_ENCRYPTION_KEY` (Production) and redeploy. Keep a copy in your password manager; without it the saved Google sign-in cannot be read and you would just reconnect. (`BACKUP_ENCRYPTION_KEY` is a different key; generate that one the same way if you have not already.)
+5. Vercel Blob must be connected for backups (it already is). Vercel Cron is unchanged: the existing daily job also syncs the calendar and renews the notification channel.
+6. In the app: **Settings > Google Calendar > Connect Google Calendar**. This scope is "sensitive" and the app is not verified by Google, so you will see an **unverified app** screen the first time. That is expected for a private app: click **Advanced**, then **Go to Game Palace (unsafe)**, and keep the calendar permission ticked. Only admins can do this; each connection is a single shared calendar.
+7. To let the other admin see and edit it, use **Share with another admin** on the same page. If Google refuses to let the app share, the page tells you the manual steps (Google Calendar > the calendar's settings > Share with specific people).
+
+**What triggers a sync:** right after you change something in the app (best effort, in the background); Google's push notifications (only on the https address); when an admin opens the dashboard or calendar and the last sync is over 5 minutes old; **Sync now**; and the daily job, which also retries anything that failed. Failures show on the page, in **Settings > Errors**, and in your alerts.
+
+**Disconnect** (on the same page) revokes the app's access at Google and deletes the saved token. The calendar stays in Google; delete it there if you do not want it.
+
 ## Daily reminders (Vercel Cron)
 
 `vercel.json` schedules `/api/cron/daily` once a day at 12:00 UTC (the Hobby plan allows one run per day). It sends each guest (and partner)
@@ -157,6 +214,12 @@ house guide at **House guide**, and tune limits in **Settings -> Guest requests*
 
 Privacy: private stays count toward capacity but never show a name; addresses and door codes only reach people the rules allow
 (`canSeeRoomDetails`, `canSeeGuideSection`); visitors only ever read house data through `src/lib/portal-data.ts` / `src/lib/visitor.ts`.
+
+## Private notes, Kitchen and game expansions (Phase 3b)
+
+- **Private notes (admins only):** on a person's page, "Private notes (only admins see this)" holds free-form notes and favorites (snacks, drinks, food). They show for admins on the stay page, the requests inbox and the dashboard ("Alex likes: LaCroix (lime), Takis"). Visitors never see them, not even on their own profile, and they are never in notifications, emails or calendar feeds. The older `notes` field on a person is treated the same way.
+- **Kitchen (admins only):** Meal plan, Recipes and Groceries. Type recipe ingredients one per line ("2 lb chicken thighs"). The week view suggests a headcount per day (you two plus approved guests). "Generate list" builds the shopping list from the plan, guest favorites, low kitchen supplies and your staples; regenerating keeps your own items and anything already checked.
+- **Expansions:** link an expansion to its base game ("This is an expansion of..." on the game form, or "Find expansions" on the Game library page). Expansions stack behind the base on the shelf. The BGG CSV import now brings expansions in by default. Migration 0006 is additive only.
 
 ## Calendar feed (Google Calendar)
 
@@ -190,5 +253,5 @@ missing players / time / weight / description / image without overwriting anythi
 1. (done) Admin-only stays, rooms, people, calendar, cleaning, supplies, events, availability, ICS, library, Google sign-in and roles, read-only visitor page.
 2. (done) Phase 3: guest portal - availability, stay requests, change/cancel, messages, house guide, RSVPs, game requests, notifications, daily cron.
 3. Later: push notifications, photo sharing, shared shopping list for visits.
-4. Phase 5: email notifications and two-way Google Calendar sync.
+4. (done) Email notifications, error alerts, encrypted backups, event polls and two-way Google Calendar sync.
 5. Phase 6: extras - house guide, stats, linking events to the Tally expense app by email.

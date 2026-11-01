@@ -193,3 +193,75 @@ Goal: friends use the app on their phones to see what is going on, ask to stay, 
 **Notifications:** bell + `/notifications` for everyone. Admins: new request/change/game request/event proposal/comment. Guests: approved/declined/comment/reminder. Daily Vercel Cron `/api/cron/daily` (protected by `CRON_SECRET`, rejects otherwise): reminder to guests the day before arrival (with house guide link) and an admin digest (pending requests, today's arrivals/departures, chores due). Reruns do not double-send.
 
 **Deviations/decisions:** RSVPs use the new `event_rsvps` table (the old table's primary key could not hold per-occurrence rows without a destructive change). "I'm staying elsewhere" requests store label/address on the stay; admin converts them into an external room from the inbox. Visitor Calendar is `/welcome/calendar` and Library is `/shelf` because `/calendar` and `/library` belong to the admin area.
+
+## Phase 3b — Private guest notes, Kitchen (meals + groceries), game expansions (plan)
+
+One additive migration, `0006`. Nothing existing is dropped or rewritten.
+
+### 1. Admin-only guest notes and favorites
+- `users.adminNotes` (text) and table `guest_favorites` (userId, category snack|drink|food|other, item, notes, createdAt).
+- `users.notes` (existing free text) was never read by any visitor path (visitor loaders select explicit fields; the profile page
+  does not show it). It stays admin-only and is covered by the same sentinel tests.
+- Read ONLY by admin-guarded code: the People detail page, stay detail, requests inbox, dashboard "Arriving this week", the Kitchen
+  grocery generator (`src/lib/kitchen-data.ts`, admin only). Never by `portal-data`, `visitor`, `notify`, `email`, `personal-feed`, or the ICS routes.
+  A static audit test greps every source file that mentions `guestFavorites`/`adminNotes` and requires it to be on an allow-list of admin-only modules.
+- The favorites quick-add is grouped by category; "Alex likes: LaCroix (lime), Takis" is rendered by a pure `likesLine()` helper.
+
+### 2. Kitchen (admin only): Meal plan | Recipes | Groceries (`/kitchen`, `/kitchen/recipes`, `/kitchen/groceries`)
+- `recipes` (name, servings default 4, ingredients jsonb `[{name, qty|null, unit|null, aisle}]`, instructions markdown rendered with the safe Markdown component, link, tags).
+- Ingredient entry is one line each: `parseIngredientLine("2 lb chicken thighs")`, "1 can black beans", "salt", "1 1/2 cups flour",
+  "½ tsp cumin", "3 eggs"; the aisle is guessed from keywords and editable. Unit tests.
+- `meal_plan_entries` (date, slot, recipeId | freeText, servings null = auto, notes). Week view Mon–Sun with prev/next, a vertical list on phones.
+  Headcount suggestion per day = 2 hosts + party sizes of APPROVED house stays present that day (external places excluded); RSVP count for that day's events shown as information only.
+  Who's in the house each day is listed with their favorites as a hint (admin only page).
+- `grocery_lists` (weekStart unique, includeNearby, includeRsvp), `grocery_items` (name, qty, unit, aisle, sources jsonb, checked, manual, sourceKey).
+  Pure generator `generateGroceries()`: (a) planned recipe ingredients scaled by servings/recipe.servings, merged by normalized name+unit; (b) favorites of guests (+ partner) with an approved HOUSE stay overlapping the week,
+  optionally nearby/RSVP'd; (c) kitchen supplies at or below their low threshold; (d) staples from `settings.staples` (weekly | biweekly by week parity). Regenerate keeps manual items and checked state for surviving `sourceKey`s;
+  vanished sources disappear unless checked. UI groups by aisle with big checkboxes, checked items sink, Copy as text, Clear checked, and an "Add to chores" button (one-off "Grocery run" chore).
+
+### 3. Game expansions
+- `games.parentGameId` (self FK, ON DELETE SET NULL) and `games.isExpansion`; `game_requests.expansionIds int[]`.
+- Pure `groupShelf()` returns top-level games (bases and orphan expansions) each with its expansions. The shelf renders a stack (base in front, up to 3 smaller boxes peeking up-right, "+N" badge). Expansion tiles use a lighter tint of the base hue.
+- Detail panel: expansions list and a combined player range ("2–4 players, up to 6 with expansions"). The player filter matches a base if the base OR any expansion supports the count.
+- Requests target the base; optional "with expansions" multi-select stored in `expansionIds` (visible to visitors too).
+- Admin: "This is an expansion of…" picker on the game form; `/library` "Find expansions" helper suggests links by name prefix (`Base: Expansion`, `Base – Expansion`, `Base Expansion`); with BGG_API_TOKEN uses
+  `link type="boardgameexpansion" inbound="true"` for exact links and `type="boardgameexpansion"` to set isExpansion.
+- BGG CSV import now includes expansions by default (toggle stays), sets isExpansion, links by bggId when the CSV/BGG data allow, otherwise shows name-prefix suggestions in the preview for confirmation.
+
+---
+
+# Phase 4 — Error alerts, backups, event polls, two-way Google Calendar (plan)
+
+Built in this order; each part ships with its own additive migration (0007 errors, 0008 backups, 0009 polls, 0010 calendar), tests, and an upgrade test from a populated previous-version database. Vercel Hobby allows one cron per day, so there is **no new cron entry**: new daily work is hooked into `/api/cron/daily` as isolated jobs (`runJob(name, fn)`), and each job's failure is reported through the error system (part A) without stopping the other jobs.
+
+## A. Error alerts (no third-party account)
+- Sources: Next `instrumentation.ts` `onRequestError` (server render/route/action errors), `withErrorReporting` wrappers (route handlers, cron jobs, sync, backups), a client global error boundary + `window.onerror`/`unhandledrejection` reporter posting to `/api/client-error` (signed-in users only, rate limited, payload capped at 4 KB).
+- Table `app_errors`: `fingerprint` (sha256 of scrubbed message + top stack frame + route, unique), message, stack (truncated 4 KB), route, userId, count, firstSeen, lastSeen, resolvedAt, lastAlertedAt, source (server|client|cron|sync|backup).
+- Never stored: request bodies, cookies, tokens, secrets. Messages/stacks are scrubbed for emails, bearer/JWT-like tokens, long hex/base64 secrets, URLs' query strings, and `postgres://` credentials.
+- Alerting (`shouldAlert`): first occurrence, again when it recurs after being resolved, otherwise at most once per hour per fingerprint. Alert = in-app notification to admins (dedupe key includes fingerprint + hour/occurrence) and email via the existing Resend path. Reporting never throws and never recurses.
+- Daily admin digest gets "N errors in the last 24h". Admin page `/settings/errors` (grouped by fingerprint, counts, last seen, details, Resolve / Resolve all). Dashboard health line when unresolved errors exist. Visitors can't read any of it; `/api/client-error` accepts only signed-in users and returns nothing useful.
+
+## B. Backups
+- Daily job inside the cron: export every table to one JSON document `{schemaVersion (latest migration tag), createdAt, rowCounts, tables}`, gzip, encrypt AES-256-GCM with `BACKUP_ENCRYPTION_KEY` (32 bytes, base64 or hex). Missing/invalid key → admin alert through (A) and **no upload**. Upload to Vercel Blob at an unguessable path `backups/<random>/<date>.json.gz.enc` (access public-URL-but-unguessable; the URL is never sent to the client; admin download goes through the server, which fetches, decrypts and streams the gzipped JSON).
+- Table `backups` (key, size, rowCounts jsonb, schemaVersion, kind daily|weekly|monthly flags, createdAt, status ok|failed, error). Retention: keep 14 newest daily + 8 weekly (Sundays) + 12 monthly (1st); everything else pruned (blob delete + row delete). Pure `selectBackupsToKeep()`.
+- `/settings/backups`: list, Back up now, Download, plain-English restore instructions. `npm run db:export` (local JSON) and `npm run db:restore -- <file> [--decrypt] [--force]`: refuses if any app table has rows unless `--force`, migrates to the backup's schema version first, inserts in FK-safe (topological) order, resets sequences.
+- Round-trip test: export → encrypt → decrypt → restore into fresh PGlite reproduces row counts and sample rows.
+
+## C. Event polls (Doodle-style)
+- Tables: `polls` (title, description, kind dates|options, eventKind, locationNote, createdById, audience everyone_signed_in|selected, deadline, status open|closed|scheduled|cancelled|proposed, resultEventId, resultText, createdAt), `poll_options` (pollId, startAt, endAt, label, sortOrder), `poll_invitees` (pollId, userId), `poll_votes` (pollId, optionId, userId, answer yes|if_need_be|no, updatedAt, unique option+user). Comments reuse `request_comments` with subjectType `poll`.
+- Admins create polls (quick helper: "add several Saturdays 7pm"). Visitors may propose a poll (status `proposed`, rate limited, appears in the requests inbox, admin approves → `open`).
+- Scoring: yes = 2, if_need_be = 1, no = 0; best = highest score, tie-break fewer no's, then earlier option. Voter first names per option; selected-audience polls are invisible (404) to non-invitees; visitors only ever get first names.
+- Close & schedule: admin picks a winning date option → one-off public event (title/kind/description from poll), voters auto-RSVP (yes → going, if_need_be → maybe), poll → `scheduled` linked to the event, all voters notified. Option polls close with a result text.
+- Notifications: opened (audience), 24h-before-deadline reminder to non-voters (daily cron, idempotent via dedupeKey), scheduled/closed. Auto-close past deadline in the daily cron. Polls show on the visitor home and admin dashboard.
+
+## D. Two-way Google Calendar sync (admins only)
+- Scope `https://www.googleapis.com/auth/calendar.app.created` (lets the app create and manage only calendars it created); falls back to `calendar.events` only if the narrow scope is unavailable (documented). Separate connect flow at `/settings/calendar` → `/api/google-calendar/callback` using GOOGLE_CLIENT_ID/SECRET, `access_type=offline`, `prompt=consent`. Refresh tokens stored AES-256-GCM encrypted with `APP_ENCRYPTION_KEY` in `calendar_connections`. Disconnect revokes + deletes.
+- App → Google: approved stays (house and external), confirmed event occurrences (−30..+180 days), away/not_hosting blocks, chores (toggle, all-day). Each Google event has `extendedProperties.private {gpType, gpId, gpOccurrence}` and is upserted idempotently via `calendar_event_links`. App changes enqueue `calendar_outbox` rows processed right after the action (best effort) and by the daily cron / Sync now.
+- Google → App: incremental sync with `syncToken` (410 → full resync). Stays are app-authoritative (re-pushed, admins notified); events/occurrences edited in Google become occurrence overrides / event edits, deletes cancel; away/not-hosting time edits and deletes apply back; chores: delete = skip once; new events created in the app calendar import as one-off admin-only events (new `events.visibility` value `admins_only`), "Away"/"✈" → away block, "Not hosting" → not_hosting block; Google recurring RRULEs import when they map to our recurrence types, else expanded instances. Conflicts: Google `updated` vs app `updatedAt`, last writer wins, logged in `calendar_sync_log`.
+- Triggers: `events.watch` push channel to `/api/google-calendar/webhook` (secret channel token validated; only triggers a sync), renewed in the daily cron; throttled background sync (`after()`) on admin dashboard/calendar loads when last sync > 5 min; Sync now. ICS feeds keep working.
+
+### Part D as built (notes)
+- One shared calendar owned by the first connected admin; the other admin gets it via ACL (best effort, manual fallback shown).
+- App changes enqueue a single reconcile row in `calendar_outbox` (not per item); the reconcile diffs desired state against `calendar_event_links` by content hash. Google event ids are deterministic, so upserts never duplicate.
+- Recurring events created in Google are replaced by app-owned per-date events (rule kept when it maps, else dated copies for 180 days).
+- `events.visibility` gained `admins_only`; every visitor filter requires `=== "public"`.

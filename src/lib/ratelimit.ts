@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 
 export const MAX_CREATES_PER_DAY = 20;
@@ -10,7 +10,7 @@ export const MAX_CREATES_PER_DAY = 20;
 export async function allowCreate(userId: number, kind: string, max = MAX_CREATES_PER_DAY, now: Date = new Date()): Promise<boolean> {
   const db = await getDb();
   const since = new Date(now.getTime() - 24 * 3600_000);
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.userActions).where(and(eq(schema.userActions.userId, userId), gte(schema.userActions.createdAt, since)));
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.userActions).where(and(eq(schema.userActions.userId, userId), ne(schema.userActions.kind, "client-error"), gte(schema.userActions.createdAt, since)));
   if (n >= max) return false;
   await db.insert(schema.userActions).values({ userId, kind });
   return true;

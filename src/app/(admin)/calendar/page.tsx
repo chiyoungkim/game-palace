@@ -1,4 +1,5 @@
 import { requireAdminPage } from "@/lib/authz";
+import { maybeSyncInBackground } from "@/lib/gcal-sync";
 import Link from "next/link";
 import { guestLabel, loadHouse, type Stay } from "@/lib/data";
 import { dayKey, dayStarts, fmt, positionInDays, shiftDayKey } from "@/lib/time";
@@ -41,6 +42,7 @@ function layout(
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ start?: string }> }) {
   await requireAdminPage();
+  await maybeSyncInBackground();
   const sp = await searchParams;
   const house = await loadHouse();
   const tz = house.settings.timezone;

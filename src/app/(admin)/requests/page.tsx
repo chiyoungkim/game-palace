@@ -6,11 +6,14 @@ import { InboxDecision } from "@/components/InboxDecision";
 import { CommentThread } from "@/components/StayParts";
 import { Badge, Empty, PageHeader, Section, Warnings } from "@/components/ui";
 import { requireAdminPage } from "@/lib/authz";
+import { likesLines } from "@/lib/favorites-data";
 import { guestLabel, loadHouse, partySizeOf } from "@/lib/data";
 import { fmtRange, fmtShort, nights } from "@/lib/format";
 import { warningsForRequest } from "@/lib/gamewarn";
 import { changeWarnings, elsewhereWarnings, stayWarnings } from "@/lib/inbox";
 import { loadThread } from "@/lib/portal-data";
+import { loadProposedPolls } from "@/lib/polls-data";
+import { decidePollProposal } from "@/app/actions/polls";
 import { describeChange } from "@/lib/requests";
 
 export const metadata = { title: "Requests · Game Palace" };
@@ -31,11 +34,13 @@ export default async function RequestsInbox() {
   const pendingChanges = changes.filter((c) => c.status === "pending");
   const pendingGames = gameReqs.filter((g) => g.status === "pending");
   const eventProps = proposals.filter((e) => e.status === "proposed");
-  const total = requested.length + pendingChanges.length + pendingGames.length + eventProps.length;
+  const pollProps = await loadProposedPolls();
+  const total = requested.length + pendingChanges.length + pendingGames.length + eventProps.length + pollProps.length;
   const rooms = house.rooms.filter((r) => r.active).map((r) => ({ id: r.id, name: r.kind === "external" ? r.locationLabel || r.name : r.name, external: r.kind === "external" }));
   const gameById = new Map(games.map((g) => [g.id, g]));
   const roomName = (id: number) => house.roomById.get(id)?.name ?? "room";
   const bulkable: string[] = [];
+  const likeLine = await likesLines(requested.flatMap((s) => [s.guestId, s.partnerGuestId]).filter((x): x is number => !!x).map((id) => ({ id, name: house.userById.get(id)?.name ?? "" })));
 
   const stayCards = await Promise.all(
     requested.map(async (s) => {
@@ -98,6 +103,7 @@ export default async function RequestsInbox() {
                     {s.staysElsewhere && <li><span className="badge bg-plum/15 text-plum">📍 elsewhere: {s.elsewhereLabel}{s.elsewhereAddress ? ` (${s.elsewhereAddress})` : ""}</span></li>}
                     {s.eventId && <li><span className="badge bg-plum/15 text-plum">for an event</span></li>}
                   </ul>
+                  {[s.guestId, s.partnerGuestId].filter((x): x is number => !!x).map((uid) => likeLine.get(uid) && <p key={uid} className="mt-2 text-sm text-plum" data-testid="likes-line">🔒 🛒 {likeLine.get(uid)}</p>)}
                   {(s.guestNotes || s.dietaryNotes || s.plusOneNotes) && (
                     <p className="mt-2 text-sm text-muted">{[s.guestNotes && `“${s.guestNotes}”`, s.dietaryNotes && `Diet: ${s.dietaryNotes}`, s.plusOneNotes && `+1: ${s.plusOneNotes}`].filter(Boolean).join(" · ")}</p>
                   )}
@@ -142,6 +148,7 @@ export default async function RequestsInbox() {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold text-walnut">🎲 {gameById.get(g.gameId)?.name ?? "Game"}</p>
+                      {g.expansionIds.length > 0 && <p className="text-sm text-muted" data-testid="with-expansions">with {g.expansionIds.map((id) => gameById.get(id)?.name ?? "expansion").join(", ")}</p>}
                       <p className="text-sm text-muted">{house.userById.get(g.requestedById)?.name ?? "Someone"} · {g.kind === "reserve" ? `reserve for ${g.forDate}` : "suggested as an activity"}{g.note ? ` · “${g.note}”` : ""}</p>
                     </div>
                     <Box k={`game:${g.id}`} warned={warnings.length > 0} />
@@ -171,6 +178,22 @@ export default async function RequestsInbox() {
                   <InboxDecision action={decideEventProposal} id={e.id} hasWarnings={false} approveValue="confirmed" approveLabel="Confirm event" />
                   <div className="mt-3"><CommentThread subjectType="event" subjectId={e.id} items={th(thread)} title="Conversation" /></div>
                   <p className="mt-2 text-right text-xs"><Link className="link" href={`/events/${e.id}`}>Open event</Link></p>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {pollProps.length > 0 && (
+          <Section title={`Poll suggestions (${pollProps.length})`}>
+            <ul className="space-y-4" data-testid="poll-proposals">
+              {pollProps.map((p) => (
+                <li key={p.id} className="rounded-xl border border-line p-3 sm:p-4" data-testid="request-card" data-kind="poll">
+                  <p className="font-semibold text-walnut">🗳 {p.title}</p>
+                  <p className="text-sm text-muted">{p.proposer} · {p.kind === "dates" ? "pick a date" : "pick from options"}</p>
+                  {p.description && <p className="text-sm">{p.description}</p>}
+                  <ul className="mt-1 list-disc pl-5 text-sm">{p.options.map((o) => <li key={o.id}>{o.startAt && o.endAt ? fmtRange(o.startAt, o.endAt, tz) : o.label}</li>)}</ul>
+                  <InboxDecision action={decidePollProposal} id={p.id} hasWarnings={false} approveValue="approved" approveLabel="Open for voting" />
                 </li>
               ))}
             </ul>

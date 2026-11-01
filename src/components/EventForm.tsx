@@ -67,6 +67,7 @@ export function EventForm({ initial, games, cancelHref }: { initial: EventFormVa
           <select name="visibility" className="input" value={v.visibility} onChange={(e) => set("visibility", e.target.value)}>
             <option value="public">Public</option>
             <option value="private">Private</option>
+            <option value="admins_only">Admins only</option>
           </select>
         </Field>
       </div>

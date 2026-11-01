@@ -7,6 +7,10 @@ export interface BggResult {
   imageUrl?: string;
   description?: string;
   complexity?: number;
+  /** BGG item type is boardgameexpansion */
+  isExpansion?: boolean;
+  /** bgg ids of base games (links type=boardgameexpansion with inbound=true) */
+  baseBggIds?: number[];
 }
 
 const decode = (s: string) =>
@@ -44,8 +48,15 @@ export function parseBggThing(xml: string): BggResult | null {
   const image = /<image>\s*([^<\s]+)\s*<\/image>/.exec(xml) ?? /<thumbnail>\s*([^<\s]+)\s*<\/thumbnail>/.exec(xml);
   const desc = /<description>([\s\S]*?)<\/description>/.exec(xml);
   const weight = /<averageweight[^>]*value="([\d.]+)"/.exec(xml);
+  const itemType = /<item[^>]*\stype="([^"]+)"/.exec(xml)?.[1];
+  const baseBggIds = [...xml.matchAll(/<link[^>]*type="boardgameexpansion"[^>]*>/g)]
+    .filter((m) => /inbound="true"/.test(m[0]))
+    .map((m) => Number(/\sid="(\d+)"/.exec(m[0])?.[1]))
+    .filter((n) => Number.isFinite(n) && n > 0);
   return {
     bggId: +id[1],
+    isExpansion: itemType === "boardgameexpansion",
+    baseBggIds,
     name: primary ? decode(primary[1]) : "Unknown",
     minPlayers: num(attr("minplayers")),
     maxPlayers: num(attr("maxplayers")),

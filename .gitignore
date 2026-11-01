@@ -1,6 +1,10 @@
 node_modules
 .next
 .pglite
+.backups
+*.json.gz
+*.json.gz.enc
+game-palace-export-*
 .env
 .env.local
 screenshots

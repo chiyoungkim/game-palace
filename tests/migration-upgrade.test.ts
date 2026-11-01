@@ -180,8 +180,219 @@ describe("guest portal migration (0005) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0005 are additive", () => {
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql"])("%s contains no destructive statements", (file) => {
+describe("kitchen / notes / expansions migration (0006) on a populated database", () => {
+  it("keeps all existing data, adds safe defaults, and the new tables work", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(6) }); // production as of Phase 3
+    await client.exec(`
+      insert into settings (ics_token, house_name, max_occupancy) values ('tok', 'My House', 7);
+      insert into users (name, email, role, notes) values ('Ada', 'ada@example.com', 'admin', 'old note'), ('Alex', 'alex@example.com', 'visitor', null);
+      insert into rooms (name, sleeps) values ('Den', 2);
+      insert into stays (guest_id, room_id, arrive_at, depart_at, status, source) values (2, 1, '2026-11-05T20:00:00Z', '2026-11-08T16:00:00Z', 'approved', 'guest');
+      insert into games (name, min_players, max_players) values ('Catan', 3, 4), ('Wingspan', 1, 5);
+      insert into game_requests (game_id, requested_by_id, kind, status) values (1, 2, 'suggest', 'pending');
+      insert into supply_items (name, category, quantity, low_threshold) values ('Coffee', 'kitchen', 1, 1);
+      insert into chores (title) values ('Vacuum');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder() });
+    expect((await client.query("select * from settings")).rows[0]).toMatchObject({ house_name: "My House", max_occupancy: 7, staples: [] });
+    const users = await client.query<{ name: string; notes: string | null; admin_notes: string | null }>("select * from users order by id");
+    expect(users.rows.map((u) => [u.name, u.notes, u.admin_notes])).toEqual([["Ada", "old note", null], ["Alex", null, null]]);
+    const games = await client.query<{ name: string; parent_game_id: number | null; is_expansion: boolean }>("select * from games order by id");
+    expect(games.rows.map((g) => [g.name, g.parent_game_id, g.is_expansion])).toEqual([["Catan", null, false], ["Wingspan", null, false]]);
+    expect((await client.query<{ expansion_ids: number[] }>("select * from game_requests")).rows[0]).toMatchObject({ expansion_ids: [], status: "pending" });
+    expect((await client.query("select * from stays")).rows).toHaveLength(1);
+    expect((await client.query("select * from supply_items")).rows).toHaveLength(1);
+    expect((await client.query("select * from chores")).rows).toHaveLength(1);
+    for (const t of ["guest_favorites", "recipes", "meal_plan_entries", "grocery_lists", "grocery_items"]) expect((await client.query(`select * from ${t}`)).rows, t).toHaveLength(0);
+    // new tables behave
+    await client.exec("insert into guest_favorites (user_id, category, item) values (2, 'snack', 'Takis')");
+    await client.exec("insert into recipes (name) values ('Tacos')");
+    await client.exec("insert into meal_plan_entries (date, recipe_id) values ('2026-11-02', 1)");
+    await client.exec("delete from recipes where id = 1");
+    expect((await client.query<{ recipe_id: number | null }>("select * from meal_plan_entries")).rows[0].recipe_id).toBeNull(); // set null
+    await client.exec("insert into grocery_lists (week_start) values ('2026-11-02')");
+    await expect(client.exec("insert into grocery_lists (week_start) values ('2026-11-02')")).rejects.toThrow();
+    await client.exec("insert into grocery_items (list_id, name) values (1, 'milk')");
+    await client.exec("delete from grocery_lists where id = 1");
+    expect((await client.query("select * from grocery_items")).rows).toHaveLength(0); // cascade
+    await client.exec("insert into users (name, email, role) values ('Temp', 'temp@example.com', 'visitor')");
+    await client.exec("insert into guest_favorites (user_id, category, item) values (3, 'drink', 'Tea')");
+    await client.exec("delete from users where id = 3");
+    expect((await client.query("select * from guest_favorites where user_id = 3")).rows).toHaveLength(0); // cascade
+    // expansions: deleting the base keeps the expansion
+    await client.exec("update games set parent_game_id = 1, is_expansion = true where id = 2");
+    await client.exec("delete from games where id = 1");
+    expect((await client.query<{ parent_game_id: number | null; is_expansion: boolean }>("select * from games where id = 2")).rows[0]).toMatchObject({ parent_game_id: null, is_expansion: true });
+    await client.close();
+  }, 60000);
+});
+
+describe("error alerts migration (0007) on a populated database", () => {
+  it("keeps all data; app_errors starts empty and enforces unique fingerprints", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(7) }); // production as of Phase 3b (0000-0006)
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role) values ('Ada', 'ada@example.com', 'admin'), ('Alex', 'alex@example.com', 'visitor');
+      insert into rooms (name, sleeps) values ('Den', 2);
+      insert into stays (guest_id, room_id, arrive_at, depart_at, status, source) values (2, 1, '2026-11-05T20:00:00Z', '2026-11-08T16:00:00Z', 'approved', 'guest');
+      insert into notifications (user_id, kind, title) values (1, 'x', 'hello');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(8) });
+    expect((await client.query("select * from users")).rows).toHaveLength(2);
+    expect((await client.query("select * from stays")).rows).toHaveLength(1);
+    expect((await client.query("select * from notifications")).rows).toHaveLength(1);
+    expect((await client.query("select * from app_errors")).rows).toHaveLength(0);
+    await client.exec("insert into app_errors (fingerprint, message) values ('f1', 'boom')");
+    await expect(client.exec("insert into app_errors (fingerprint, message) values ('f1', 'again')")).rejects.toThrow();
+    expect((await client.query<{ count: number; source: string; resolved_at: string | null }>("select * from app_errors")).rows[0]).toMatchObject({ count: 1, source: "server", resolved_at: null });
+    await client.close();
+  }, 60000);
+});
+
+describe("backups migration (0008) on a populated database", () => {
+  it("keeps data; backups table starts empty with unique keys", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(8) }); // production as of 0007
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role) values ('Ada', 'ada@example.com', 'admin');
+      insert into app_errors (fingerprint, message) values ('f', 'boom');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(9) });
+    expect((await client.query("select * from users")).rows).toHaveLength(1);
+    expect((await client.query("select * from app_errors")).rows).toHaveLength(1);
+    expect((await client.query("select * from backups")).rows).toHaveLength(0);
+    await client.exec("insert into backups (key, size) values ('k', 10)");
+    await expect(client.exec("insert into backups (key) values ('k')")).rejects.toThrow();
+    expect((await client.query<{ status: string; trigger: string; row_counts: unknown }>("select * from backups")).rows[0]).toMatchObject({ status: "ok", trigger: "daily", row_counts: {} });
+    await client.close();
+  }, 60000);
+});
+
+describe("polls migration (0009) on a populated database", () => {
+  it("keeps data; poll tables work; comment subject accepts 'poll'; cascades and uniqueness hold", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(9) }); // production as of 0008
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role) values ('Ada', 'ada@example.com', 'admin'), ('Alex', 'alex@example.com', 'visitor');
+      insert into events (title, start_at, end_at, status) values ('Game night', '2026-11-06T00:00:00Z', '2026-11-06T04:00:00Z', 'confirmed');
+      insert into request_comments (subject_type, subject_id, author_id, body) values ('event', 1, 2, 'hello');
+      insert into backups (key) values ('k');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(10) });
+    expect((await client.query("select * from events")).rows).toHaveLength(1);
+    expect((await client.query("select * from request_comments")).rows).toHaveLength(1);
+    for (const t of ["polls", "poll_options", "poll_votes", "poll_invitees"]) expect((await client.query(`select * from ${t}`)).rows, t).toHaveLength(0);
+    await client.exec(`
+      insert into polls (title, created_by_id) values ('When?', 1);
+      insert into poll_options (poll_id, label) values (1, 'A'), (1, 'B');
+      insert into poll_invitees (poll_id, user_id) values (1, 2);
+      insert into poll_votes (poll_id, option_id, user_id, answer) values (1, 1, 2, 'yes');
+      insert into request_comments (subject_type, subject_id, author_id, body) values ('poll', 1, 2, 'Saturday?');
+    `);
+    expect((await client.query<{ status: string; kind: string; audience: string }>("select * from polls")).rows[0]).toMatchObject({ status: "open", kind: "dates", audience: "everyone_signed_in" });
+    await expect(client.exec("insert into poll_votes (poll_id, option_id, user_id, answer) values (1, 1, 2, 'no')")).rejects.toThrow();
+    await expect(client.exec("insert into poll_invitees (poll_id, user_id) values (1, 2)")).rejects.toThrow();
+    await client.exec("update polls set result_event_id = 1 where id = 1");
+    await client.exec("delete from events where id = 1");
+    expect((await client.query<{ result_event_id: number | null }>("select * from polls")).rows[0].result_event_id).toBeNull();
+    await client.exec("delete from polls where id = 1");
+    for (const t of ["poll_options", "poll_votes", "poll_invitees"]) expect((await client.query(`select * from ${t}`)).rows, t).toHaveLength(0);
+    await client.close();
+  }, 60000);
+});
+
+describe("calendar sync migration (0010) on a populated database", () => {
+  it("keeps data; events/availability/overrides gain updated_at; 'admins_only' is a valid visibility; sync tables work", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(10) }); // production as of 0009
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role) values ('Ada', 'ada@example.com', 'admin'), ('Alex', 'alex@example.com', 'visitor');
+      insert into events (title, start_at, end_at, status, visibility, recurrence) values ('Game night', '2026-11-06T00:00:00Z', '2026-11-06T04:00:00Z', 'confirmed', 'public', 'weekly');
+      insert into event_occurrence_overrides (event_id, original_start, status) values (1, '2026-11-13T00:00:00Z', 'cancelled');
+      insert into host_availability (kind, start_at, end_at) values ('away', '2026-12-01T00:00:00Z', '2026-12-03T00:00:00Z');
+      insert into stays (guest_id, arrive_at, depart_at, status, visibility) values (2, '2026-11-20T00:00:00Z', '2026-11-22T00:00:00Z', 'approved', 'private');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(11) });
+    expect((await client.query("select * from events")).rows).toHaveLength(1);
+    expect((await client.query<{ visibility: string; updated_at: string | null }>("select visibility, updated_at from events")).rows[0]).toMatchObject({ visibility: "public" });
+    for (const t of ["events", "host_availability", "event_occurrence_overrides"]) {
+      const r = (await client.query<{ updated_at: string | null }>(`select updated_at from ${t}`)).rows;
+      expect(r, t).toHaveLength(1);
+      expect(r[0].updated_at, t).not.toBeNull();
+    }
+    expect((await client.query<{ visibility: string }>("select visibility from stays")).rows[0].visibility).toBe("private");
+    await client.exec("update events set visibility = 'admins_only' where id = 1");
+    expect((await client.query<{ visibility: string }>("select visibility from events")).rows[0].visibility).toBe("admins_only");
+    for (const t of ["calendar_connections", "calendar_event_links", "calendar_outbox", "calendar_sync_log"]) expect((await client.query(`select * from ${t}`)).rows, t).toHaveLength(0);
+    await client.exec(`
+      insert into calendar_connections (user_id, refresh_token_enc, calendar_id) values (1, 'enc', 'cal');
+      insert into calendar_event_links (item_key, google_event_id, hash) values ('stay:1', 'gp1', 'h');
+      insert into calendar_outbox (reason) values ('x');
+      insert into calendar_sync_log (direction, action) values ('push', 'pushed');
+    `);
+    await expect(client.exec("insert into calendar_event_links (item_key, google_event_id, hash) values ('stay:1', 'gp2', 'h')")).rejects.toThrow();
+    await expect(client.exec("insert into calendar_event_links (item_key, google_event_id, hash) values ('stay:2', 'gp1', 'h')")).rejects.toThrow();
+    expect((await client.query<{ include_chores: boolean; shared_with: string[]; needs_reconnect: boolean }>("select * from calendar_connections")).rows[0]).toMatchObject({ include_chores: true, shared_with: [], needs_reconnect: false });
+    await client.exec("delete from users where id = 1");
+    expect((await client.query<{ user_id: number | null }>("select user_id from calendar_connections")).rows[0].user_id).toBeNull();
+    await client.close();
+  }, 60000);
+
+  it("a database populated at 0006 climbs through every later migration with its data intact", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(7) }); // production as of 0006
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role) values ('Ada', 'ada@example.com', 'admin'), ('Alex', 'alex@example.com', 'visitor');
+      insert into rooms (name, sleeps, kind) values ('Loft', 2, 'house');
+      insert into stays (guest_id, room_id, arrive_at, depart_at, status) values (2, 1, '2026-11-20T00:00:00Z', '2026-11-22T00:00:00Z', 'approved');
+      insert into events (title, start_at, end_at, status) values ('Game night', '2026-11-06T00:00:00Z', '2026-11-06T04:00:00Z', 'confirmed');
+      insert into chores (title) values ('Vacuum');
+      insert into games (name) values ('Azul');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(11) });
+    for (const [t, n] of [["users", 2], ["rooms", 1], ["stays", 1], ["events", 1], ["chores", 1], ["games", 1], ["settings", 1]] as const) expect((await client.query(`select * from ${t}`)).rows, t).toHaveLength(n);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0010 are additive", () => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

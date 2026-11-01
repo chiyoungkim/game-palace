@@ -45,6 +45,7 @@ const TONES: Record<string, string> = {
   low: "bg-danger/15 text-danger",
   skipped: "bg-muted/20 text-muted",
   private: "bg-plum/15 text-plum",
+  admins_only: "bg-plum/15 text-plum",
   public: "bg-muted/15 text-muted",
   away: "bg-muted/20 text-muted",
   not_hosting: "bg-danger/15 text-danger",

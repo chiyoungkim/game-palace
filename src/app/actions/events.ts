@@ -10,6 +10,7 @@ import { loadEventWithOverrides, toOverride, toSeries } from "@/lib/occurrences"
 import { endDateBefore, nextOccurrence } from "@/lib/recurrence";
 import { idField, localDateTime, optInt, optStr, parseForm, reqStr, requireAdmin, formObject, localDate, type ActionState } from "@/lib/forms";
 import { syncCleaning } from "@/lib/sync";
+import { calendarTouched } from "@/lib/gcal-sync";
 import { dayKey, parseLocalInput } from "@/lib/time";
 
 const refresh = () => revalidatePath("/", "layout");
@@ -22,7 +23,7 @@ const eventForm = z.object({
   endAt: localDateTime("End"),
   expectedHeadcount: optInt,
   description: optStr,
-  visibility: z.enum(["public", "private"]),
+  visibility: z.enum(["public", "private", "admins_only"]),
   recurrence: z.enum(["none", "weekly", "every_2_weeks", "monthly_by_weekday", "monthly_by_date"]).default("none"),
   endsMode: z.enum(["never", "on", "count"]).default("never"),
   recurrenceEndsOn: localDate,
@@ -72,6 +73,7 @@ export async function saveEvent(_prev: ActionState, fd: FormData): Promise<Actio
   await db.delete(schema.eventGames).where(eq(schema.eventGames.eventId, eventId));
   if (gameIds.length) await db.insert(schema.eventGames).values([...new Set(gameIds)].map((gameId) => ({ eventId: eventId as number, gameId })));
   await syncCleaning();
+  await calendarTouched("events");
   refresh();
   redirect("/events");
 }
@@ -86,6 +88,7 @@ export async function setEventStatus(fd: FormData) {
   const db = await getDb();
   await db.update(schema.events).set({ status: parsed.data.status }).where(eq(schema.events.id, parsed.data.id as number));
   await syncCleaning();
+  await calendarTouched("events");
   refresh();
 }
 
@@ -96,6 +99,7 @@ export async function deleteEvent(fd: FormData) {
   const db = await getDb();
   await db.delete(schema.events).where(eq(schema.events.id, parsed.data.id as number));
   await syncCleaning();
+  await calendarTouched("events");
   refresh();
 }
 
@@ -135,6 +139,7 @@ export async function saveOccurrence(_prev: ActionState, fd: FormData): Promise<
   if (existing) await db.update(schema.eventOccurrenceOverrides).set(values).where(eq(schema.eventOccurrenceOverrides.id, existing.id));
   else await db.insert(schema.eventOccurrenceOverrides).values({ ...values, eventId: event.id, originalStart });
   await syncCleaning();
+  await calendarTouched("events");
   refresh();
   redirect(`/events/${event.id}?o=${encodeURIComponent(originalStart.toISOString())}`);
 }
@@ -153,6 +158,7 @@ async function setOccurrenceCancelled(fd: FormData, cancelled: boolean) {
     if (cancelled) await db.insert(schema.eventOccurrenceOverrides).values({ eventId: event.id, originalStart, status: "cancelled" });
   }
   await syncCleaning();
+  await calendarTouched("events");
   refresh();
 }
 
@@ -186,6 +192,7 @@ export async function cancelSeries(fd: FormData) {
     }
   }
   await syncCleaning();
+  await calendarTouched("events");
   refresh();
   redirect("/events");
 }

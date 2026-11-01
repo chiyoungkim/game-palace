@@ -13,6 +13,8 @@ export interface VisitorGame {
   description: string | null;
   imageUrl: string | null;
   available: boolean;
+  parentGameId: number | null;
+  isExpansion: boolean;
 }
 
 export interface VisitorView {
@@ -21,7 +23,9 @@ export interface VisitorView {
   poweredByBgg: boolean;
 }
 
-interface GameRowLike extends VisitorGame {
+interface GameRowLike extends Omit<VisitorGame, "parentGameId" | "isExpansion"> {
+  parentGameId?: number | null;
+  isExpansion?: boolean;
   bggId: number | null;
   [extra: string]: unknown;
 }
@@ -54,6 +58,8 @@ export function buildVisitorView(input: Omit<PalaceInput, "hrefs"> & { games: Ga
       description: g.description,
       imageUrl: g.imageUrl,
       available: g.available,
+      parentGameId: g.parentGameId ?? null,
+      isExpansion: !!g.isExpansion,
     })),
   };
 }

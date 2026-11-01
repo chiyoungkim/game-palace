@@ -9,6 +9,7 @@ import { loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { checkbox, idField, localDateTime, optStr, parseForm, requireAdmin, reqInt, type ActionState } from "@/lib/forms";
 import { checkStay, hasBlock } from "@/lib/rules";
 import { syncCleaning } from "@/lib/sync";
+import { calendarTouched } from "@/lib/gcal-sync";
 import { parseLocalInput } from "@/lib/time";
 
 const stayForm = z.object({
@@ -95,6 +96,7 @@ export async function saveStay(_prev: ActionState, fd: FormData): Promise<Action
     id = row.id;
   }
   await syncCleaning();
+  await calendarTouched("stays");
   refresh();
   redirect(`/stays/${id}`);
 }
@@ -118,6 +120,7 @@ export async function approveStay(_prev: ActionState, fd: FormData): Promise<Act
   const db = await getDb();
   await db.update(schema.stays).set({ status: "approved", decidedAt: new Date(), updatedAt: new Date() }).where(eq(schema.stays.id, stay.id));
   await syncCleaning();
+  await calendarTouched("stays");
   refresh();
   return { ok: true, message: "Stay approved." };
 }
@@ -132,6 +135,7 @@ async function setStatus(fd: FormData, status: "declined" | "cancelled") {
     .set({ status, decidedAt: new Date(), updatedAt: new Date() })
     .where(eq(schema.stays.id, parsed.data.id as number));
   await syncCleaning();
+  await calendarTouched("stays");
   refresh();
 }
 
@@ -154,6 +158,7 @@ export async function reopenStay(fd: FormData) {
     .set({ status: "requested", decidedAt: null, updatedAt: new Date() })
     .where(eq(schema.stays.id, parsed.data.id as number));
   await syncCleaning();
+  await calendarTouched("stays");
   refresh();
 }
 
@@ -164,6 +169,7 @@ export async function assignRoom(fd: FormData) {
   const db = await getDb();
   await db.update(schema.stays).set({ roomId: parsed.data.roomId, updatedAt: new Date() }).where(eq(schema.stays.id, parsed.data.id as number));
   await syncCleaning();
+  await calendarTouched("stays");
   refresh();
 }
 

@@ -7,6 +7,8 @@ import { PersonForm } from "@/components/PersonForm";
 import { Badge, Hidden, LinkButton, PageHeader, Section } from "@/components/ui";
 import { loadHouse } from "@/lib/data";
 import { fmtRange, fmtShort } from "@/lib/format";
+import { PrivateNotes } from "@/components/PrivateNotes";
+import { loadFavorites } from "@/lib/favorites-data";
 import { adminEmailsFromEnv, isAdminEmail } from "@/lib/roles";
 
 export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {
@@ -17,6 +19,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   if (!person) notFound();
   const stays = house.stays.filter((s) => s.guestId === person.id || s.partnerGuestId === person.id).sort((a, b) => b.arriveAt.getTime() - a.arriveAt.getTime());
   const tz = house.settings.timezone;
+  const favorites = (await loadFavorites([person.id])).get(person.id) ?? [];
   const pinned = isAdminEmail(person.email, adminEmailsFromEnv());
   return (
     <>
@@ -35,7 +38,10 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
         actions={<LinkButton href={`/stays/new?guest=${person.id}`}>+ New stay</LinkButton>}
       />
       <div className="grid gap-4 lg:grid-cols-2">
-        <PersonForm person={person} people={house.users} />
+        <div className="space-y-4">
+          <PersonForm person={person} people={house.users} />
+          <PrivateNotes userId={person.id} name={person.name} adminNotes={person.adminNotes} favorites={favorites} />
+        </div>
         <div className="space-y-4">
           <Section title="Access">
             <div className="space-y-3">

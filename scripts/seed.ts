@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import { getDb, schema } from "../src/db";
 import { ensureSettings } from "../src/lib/data";
 import { syncCleaning } from "../src/lib/sync";
+import { mondayOf } from "../src/lib/meals";
+import { parseIngredients } from "../src/lib/ingredients";
 import { dayKey, parseLocalInput, shiftDayKey } from "../src/lib/time";
 
 async function main() {
@@ -15,7 +17,7 @@ async function main() {
   }
   if (force) {
     await db.execute(
-      sql`TRUNCATE house_guide_sections, notifications, request_comments, event_rsvps, user_actions, game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
+      sql`TRUNCATE calendar_sync_log, calendar_outbox, calendar_event_links, calendar_connections, poll_votes, poll_invitees, poll_options, polls, app_errors, backups, grocery_items, grocery_lists, meal_plan_entries, recipes, guest_favorites, house_guide_sections, notifications, request_comments, event_rsvps, user_actions, game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
     );
   }
 
@@ -82,6 +84,14 @@ async function main() {
       { name: "Mario Kart 8", kind: "video", minPlayers: 1, maxPlayers: 4, playTimeMinutes: 30, complexity: 1, tags: ["party", "video"], location: "TV console" },
     ])
     .returning();
+
+  // Expansions stacked behind their base games
+  await db.insert(schema.games).values([
+    { name: "Wingspan: European Expansion", kind: "board", isExpansion: true, parentGameId: wingspan.id, minPlayers: 1, maxPlayers: 5, playTimeMinutes: 70, complexity: 3, tags: ["engine-building"], location: "Living room, shelf 1" },
+    { name: "Wingspan: Oceania Expansion", kind: "board", isExpansion: true, parentGameId: wingspan.id, minPlayers: 1, maxPlayers: 5, playTimeMinutes: 70, complexity: 3, tags: ["engine-building"], location: "Living room, shelf 1" },
+    { name: "Catan: Seafarers", kind: "board", isExpansion: true, parentGameId: catan.id, minPlayers: 3, maxPlayers: 6, playTimeMinutes: 120, complexity: 3, tags: ["trading"], location: "Living room, shelf 1" },
+    { name: "Codenames: Duet Pack", kind: "board", isExpansion: true, parentGameId: codenames.id, minPlayers: 4, maxPlayers: 10, playTimeMinutes: 20, complexity: 1, tags: ["party"], location: "Living room, shelf 2" },
+  ]);
 
   const stayRows = await db
     .insert(schema.stays)
@@ -150,6 +160,42 @@ async function main() {
     { name: "Queen set — navy", fitsRoomId: loft.id, status: "in_use" },
     { name: "Twin set — white", fitsRoomId: nook.id, status: "clean" },
     { name: "Queen set — sage", fitsRoomId: garden.id, status: "dirty", notes: "Wash on gentle" },
+  ]);
+
+  // Admin-only guest favorites and notes
+  await db.insert(schema.guestFavorites).values([
+    { userId: alex.id, category: "drink", item: "LaCroix", notes: "lime" },
+    { userId: alex.id, category: "snack", item: "Takis" },
+    { userId: jordan.id, category: "drink", item: "Oat milk" },
+    { userId: morgan.id, category: "food", item: "Hummus", notes: "vegetarian" },
+    { userId: sam.id, category: "snack", item: "Dog treats", notes: "for the dog" },
+  ]);
+  await db.update(schema.users).set({ adminNotes: "Loves board game nights. Allergic to cats? Check before they visit." }).where(sql`${schema.users.id} = ${alex.id}`);
+
+  // Kitchen: recipes and a meal plan for this week
+  const recipeSeed = [
+    { name: "Tacos", servings: 4, text: "1 lb ground beef\n8 corn tortillas\n1 cup shredded cheese\n2 tomatoes\n1 head lettuce\n1 packet taco seasoning", instructions: "Brown the beef with the seasoning. **Serve** with toppings." },
+    { name: "Veggie chili", servings: 6, text: "2 cans black beans\n1 can diced tomatoes\n1 onion\n2 cloves garlic\n1 tbsp chili powder\nsalt", instructions: "Simmer everything for 30 minutes." },
+    { name: "Pancake breakfast", servings: 4, text: "2 cups flour\n2 eggs\n1 1/2 cups milk\n1 tbsp butter\nmaple syrup", instructions: "Whisk, rest, griddle." },
+  ];
+  const recs = await db.insert(schema.recipes).values(recipeSeed.map((r) => ({ name: r.name, servings: r.servings, ingredients: parseIngredients(r.text), instructions: r.instructions, tags: [] }))).returning();
+  const wk = mondayOf(today);
+  await db.insert(schema.mealPlanEntries).values([
+    { date: wk, slot: "dinner", recipeId: recs[0].id },
+    { date: shiftDayKey(wk, 1), slot: "dinner", recipeId: recs[1].id },
+    { date: shiftDayKey(wk, 2), slot: "breakfast", recipeId: recs[2].id },
+    { date: shiftDayKey(wk, 3), slot: "dinner", freeText: "Pizza night (takeout)" },
+    { date: shiftDayKey(wk, 4), slot: "dinner", recipeId: recs[0].id, servings: 8, notes: "Game night crowd" },
+  ]);
+
+  // A poll to vote on
+  const [adminUser] = await db.select().from(schema.users).where(sql`${schema.users.role} = 'admin'`).limit(1);
+  const [poll] = await db.insert(schema.polls).values({ title: "D&D campaign start", description: "Which Saturday works for the first session?", kind: "dates", eventKind: "dnd", createdById: adminUser?.id ?? null, deadline: at(6, "12:00"), locationNote: "Game room" }).returning();
+  const pollOpts = await db.insert(schema.pollOptions).values([8, 15, 22].map((d, i) => ({ pollId: poll.id, startAt: at(d, "19:00"), endAt: at(d, "22:00"), sortOrder: i }))).returning();
+  await db.insert(schema.pollVotes).values([
+    { pollId: poll.id, optionId: pollOpts[0].id, userId: morgan.id, answer: "yes" as const },
+    { pollId: poll.id, optionId: pollOpts[1].id, userId: morgan.id, answer: "if_need_be" as const },
+    { pollId: poll.id, optionId: pollOpts[1].id, userId: sam.id, answer: "yes" as const },
   ]);
 
   const res = await syncCleaning();

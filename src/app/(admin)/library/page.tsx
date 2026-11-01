@@ -10,6 +10,8 @@ import { Badge, Empty, Field, Hidden, LinkButton, PageHeader } from "@/component
 import { getDb, schema } from "@/db";
 import { guestLabel, loadHouse } from "@/lib/data";
 import { fmtDay } from "@/lib/format";
+import { groupShelf, groupSupportsPlayers, playersSummary } from "@/lib/expansions";
+import { ExpansionList, ExpansionPicks } from "@/components/GamePanelParts";
 
 export const maxDuration = 60;
 
@@ -28,15 +30,21 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
   const players = sp.players ? Number(sp.players) : null;
   const time = sp.time ? Number(sp.time) : null;
   const q = sp.q?.trim().toLowerCase();
-  const games = all.filter(
-    (g) =>
-      (!players || ((g.minPlayers ?? 1) <= players && (g.maxPlayers ?? 99) >= players)) &&
-      (!time || (g.playTimeMinutes ?? 0) <= time) &&
-      (!sp.tag || g.tags.includes(sp.tag)) &&
-      (!sp.kind || g.kind === sp.kind) &&
-      (!q || g.name.toLowerCase().includes(q)),
-  );
+  const groups = groupShelf(all).filter((grp) => {
+    const members = [grp.game, ...grp.expansions];
+    const any = (f: (g: (typeof all)[number]) => boolean) => members.some(f);
+    return (
+      (!players || groupSupportsPlayers(grp, players)) &&
+      (!time || any((g) => (g.playTimeMinutes ?? 0) <= time)) &&
+      (!sp.tag || any((g) => g.tags.includes(sp.tag as string))) &&
+      (!sp.kind || grp.game.kind === sp.kind) &&
+      (!q || any((g) => g.name.toLowerCase().includes(q)))
+    );
+  });
+  const games = groups.map((grp) => ({ ...grp.game, expansions: grp.expansions }));
   const selected = sp.game ? all.find((g) => g.id === Number(sp.game)) : undefined;
+  const selectedExps = selected ? all.filter((g) => g.parentGameId === selected.id).sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const selectedBase = selected?.parentGameId ? all.find((g) => g.id === selected.parentGameId) : undefined;
   const history = selected ? requests.filter((r) => r.gameId === selected.id).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) : [];
   const stays = house.stays.filter((s) => (s.status === "approved" || s.status === "requested") && s.departAt > new Date());
   const keep = (over: Partial<SP>) => {
@@ -50,11 +58,12 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
     <>
       <PageHeader
         title="Game library"
-        subtitle={`${all.length} games on the shelves`}
+        subtitle={`${all.filter((g) => !g.isExpansion).length} games${all.some((g) => g.isExpansion) ? ` + ${all.filter((g) => g.isExpansion).length} expansions` : ""} on the shelves`}
         actions={
           <>
             <Link className="btn" href="/library/requests">Requests{pendingCount ? ` (${pendingCount})` : ""}</Link>
             {process.env.BGG_API_TOKEN && <FillBgg />}
+            <Link className="btn" href="/library/expansions">Find expansions</Link>
             <Link className="btn" href="/library/import">Import</Link>
             <LinkButton primary href="/library/new">+ Add game</LinkButton>
           </>
@@ -87,7 +96,8 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
               <div className="min-w-0">
                 <h2 className="text-xl font-semibold text-walnut">{selected.name}</h2>
                 <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
-                  {playersLabel(selected) && <span className="badge bg-muted/15 text-muted">👥 {playersLabel(selected)}</span>}
+                  {(selectedExps.length > 0 ? playersSummary(selected, selectedExps) : playersLabel(selected)) && <span className="badge bg-muted/15 text-muted" data-testid="players-summary">👥 {selectedExps.length > 0 ? playersSummary(selected, selectedExps) : playersLabel(selected)}</span>}
+                  {selected.isExpansion && <span className="badge bg-plum/15 text-plum">expansion{selectedBase ? <> of <Link className="underline" href={keep({ game: String(selectedBase.id) })}>{selectedBase.name}</Link></> : null}</span>}
                   {selected.playTimeMinutes && <span className="badge bg-muted/15 text-muted">⏱ {selected.playTimeMinutes} min</span>}
                   {selected.complexity && <span className="badge bg-muted/15 text-muted">🧠 {selected.complexity}/5</span>}
                   {!selected.available && <Badge tone="low">unavailable</Badge>}
@@ -99,6 +109,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
             <p className="mt-2 text-xs text-muted">
               {selected.location ? `📍 ${selected.location}` : ""}{selected.conditionNotes ? ` · ${selected.conditionNotes}` : ""}
             </p>
+            <ExpansionList base={selected.name} expansions={selectedExps} hrefFor={(id) => keep({ game: String(id) })} />
             <div className="mt-3 flex flex-wrap gap-2">
               <Link className="btn btn-sm" href={`/library/${selected.id}/edit`}>Edit game</Link>
               <Link className="btn btn-sm" href={keep({ game: undefined })}>Close</Link>
@@ -115,6 +126,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
                       {house.users.map((u) => <option key={u.id} value={u.id}>{u.name}{u.role === "admin" ? " (admin)" : ""}</option>)}
                     </select>
                   </Field>
+                  <ExpansionPicks expansions={selectedExps} />
                   <Field label="Note"><input name="note" className="input" placeholder="Saturday afternoon?" /></Field>
                   <Submit className="btn btn-primary btn-sm">Add suggestion</Submit>
                 </ActionForm>
@@ -142,6 +154,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
                       {house.events.filter((e) => e.status !== "cancelled").map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
                     </select>
                   </Field>
+                  <ExpansionPicks expansions={selectedExps} />
                   <Field label="Note"><input name="note" className="input" /></Field>
                   <Submit className="btn btn-primary btn-sm">Request reservation</Submit>
                 </ActionForm>

@@ -7,13 +7,18 @@ import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { guestLabel, isLow, partySizeOf, stayPlace, loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { checkStay } from "@/lib/rules";
+import { likesLines } from "@/lib/favorites-data";
 import { pendingRequestCount } from "@/lib/inbox";
+import { unresolvedErrorCount } from "@/lib/errors";
+import { loadOpenPolls } from "@/lib/polls-data";
 import { fmt } from "@/lib/time";
 import { fmtShort, fmtDay } from "@/lib/format";
 import { Badge, Empty, PageHeader, Section } from "@/components/ui";
+import { maybeSyncInBackground } from "@/lib/gcal-sync";
 
 export default async function Dashboard() {
   await requireAdminPage();
+  await maybeSyncInBackground();
   const db = await getDb();
   const house = await loadHouse();
   const { settings, stays, userById, roomById } = house;
@@ -22,6 +27,9 @@ export default async function Dashboard() {
   const in7 = new Date(now.getTime() + 7 * 86400_000);
 
   const inboxCount = await pendingRequestCount();
+  const unresolvedErrors = await unresolvedErrorCount();
+  const me = await requireAdminPage();
+  const openPolls = await loadOpenPolls({ id: me.id, role: "admin" }, new Date());
   const reqGames = await db.select().from(schema.gameRequests).where(eq(schema.gameRequests.status, "pending"));
   const choreData = await loadChores(now);
   const todo = choreData.items;
@@ -39,6 +47,7 @@ export default async function Dashboard() {
     .filter((m) => m.at >= now && m.at <= in7)
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   const low = house.supplies.filter(isLow);
+  const arrivalLikes = await likesLines(movements.filter((m) => m.kind === "Arrives").flatMap((m) => [m.s.guestId, m.s.partnerGuestId]).filter((x): x is number => !!x).map((id) => ({ id, name: userById.get(id)?.name ?? "" })));
 
   const warned = approved
     .filter((s) => s.departAt > now)
@@ -48,6 +57,11 @@ export default async function Dashboard() {
   return (
     <>
       <PageHeader title="Dashboard" subtitle={fmt(now, tz, "EEEE, MMMM d")} actions={<Link className="btn btn-primary" href="/stays/new">+ New stay</Link>} />
+      {unresolvedErrors > 0 && (
+        <Link href="/settings/errors" className="mb-4 flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm text-danger" data-testid="health-line">
+          <span aria-hidden>⚠️</span> {unresolvedErrors} unresolved error{unresolvedErrors === 1 ? "" : "s"}. Tap to review.
+        </Link>
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="Who's here now">
           {here.length === 0 ? (
@@ -72,6 +86,15 @@ export default async function Dashboard() {
           )}
         </Section>
 
+        {openPolls.length > 0 && (
+          <Section title="Open polls" actions={<Link href="/polls" className="link text-sm">All polls</Link>}>
+            <ul className="divide-y divide-line" data-testid="dash-polls">
+              {openPolls.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-3 py-2.5"><Link href={`/polls/${p.id}`} className="font-medium hover:underline">{p.title}</Link><span className="text-xs text-muted">{p.voterCount} voted</span></li>
+              ))}
+            </ul>
+          </Section>
+        )}
         <Section title="Events this week" actions={<Link href="/events" className="link text-sm">All events</Link>}>
           {upcomingEvents.length === 0 ? (
             <Empty>No events in the next 7 days.</Empty>
@@ -118,6 +141,7 @@ export default async function Dashboard() {
                   <Badge tone={m.kind === "Arrives" ? "approved" : "todo"}>{m.kind}</Badge>
                   <Link href={`/stays/${m.s.id}`} className="font-medium hover:underline">{guestLabel(m.s, userById)}</Link>
                   <span className="text-sm text-muted">{stayPlace(m.s.roomId, roomById).label}</span>
+                  {m.kind === "Arrives" && [m.s.guestId, m.s.partnerGuestId].filter((x): x is number => !!x).map((uid) => arrivalLikes.get(uid) && <span key={uid} className="basis-full pl-0 text-xs text-plum sm:pl-[10.5rem]" data-testid="likes-line">🔒 🛒 {arrivalLikes.get(uid)}</span>)}
                 </li>
               ))}
             </ul>

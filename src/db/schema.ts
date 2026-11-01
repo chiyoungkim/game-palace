@@ -11,13 +11,20 @@ import {
   numeric,
   primaryKey,
   unique,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
+export const pollKind = pgEnum("poll_kind", ["dates", "options"]);
+export const pollAudience = pgEnum("poll_audience", ["everyone_signed_in", "selected"]);
+export const pollStatus = pgEnum("poll_status", ["proposed", "open", "closed", "scheduled", "cancelled"]);
+export const pollAnswer = pgEnum("poll_answer", ["yes", "if_need_be", "no"]);
+export const errorSource = pgEnum("error_source", ["server", "client", "cron", "sync", "backup"]);
 export const userRole = pgEnum("user_role", ["admin", "visitor"]);
 export const stayStatus = pgEnum("stay_status", ["requested", "approved", "declined", "cancelled"]);
-export const visibility = pgEnum("visibility", ["public", "private"]);
+/** "admins_only" is used by events (imported from Google Calendar by default); every visitor filter requires === "public", so it fails closed. */
+export const visibility = pgEnum("visibility", ["public", "private", "admins_only"]);
 export const staySource = pgEnum("stay_source", ["host", "guest"]);
 export const changeStatus = pgEnum("change_status", ["pending", "approved", "declined"]);
 export const availabilityKind = pgEnum("availability_kind", ["away", "not_hosting"]);
@@ -32,7 +39,9 @@ export const choreIntervalUnit = pgEnum("chore_interval_unit", ["days", "weeks",
 export const roomKind = pgEnum("room_kind", ["house", "external"]);
 export const roomDetailsVisibility = pgEnum("room_details_visibility", ["admins_only", "staying_guests", "everyone_signed_in"]);
 export const guideVisibility = pgEnum("guide_visibility", ["everyone_signed_in", "staying_guests", "admins_only"]);
-export const commentSubject = pgEnum("comment_subject", ["stay", "change", "game", "event"]);
+export const commentSubject = pgEnum("comment_subject", ["stay", "change", "game", "event", "poll"]);
+export const favoriteCategory = pgEnum("favorite_category", ["snack", "drink", "food", "other"]);
+export const mealSlot = pgEnum("meal_slot", ["breakfast", "lunch", "dinner", "snack", "other"]);
 export const rsvp = pgEnum("rsvp", ["yes", "maybe", "no"]);
 export const taskKind = pgEnum("task_kind", ["turnover", "pre_arrival_reset", "post_event", "laundry", "restock", "custom"]);
 export const taskStatus = pgEnum("task_status", ["todo", "done", "skipped"]);
@@ -59,6 +68,8 @@ export const settings = pgTable("settings", {
   adminEmailRequests: boolean("admin_email_requests").notNull().default(true),
   adminEmailComments: boolean("admin_email_comments").notNull().default(true),
   adminEmailDigest: boolean("admin_email_digest").notNull().default(true),
+  /** Kitchen: recurring grocery staples [{name, qty, unit, aisle, frequency: "weekly"|"biweekly"}] */
+  staples: jsonb("staples").$type<{ name: string; qty: number | null; unit: string | null; aisle: string; frequency: "weekly" | "biweekly" }[]>().notNull().default([]),
 });
 
 export const users = pgTable("users", {
@@ -77,6 +88,8 @@ export const users = pgTable("users", {
   petAllergy: boolean("pet_allergy").notNull().default(false),
   notes: text("notes"),
   dietaryNotes: text("dietary_notes"),
+  /** ADMIN ONLY. Never read by any visitor path (see tests/privacy-notes.test.ts). */
+  adminNotes: text("admin_notes"),
   preferredRoomId: integer("preferred_room_id"),
   /** per-category email opt-out: { requests: false, ... } (missing = on) */
   notifyPrefs: jsonb("notify_prefs").$type<Record<string, boolean>>().notNull().default({}),
@@ -125,6 +138,7 @@ export const events = pgTable("events", {
   recurrence: recurrenceKind("recurrence").notNull().default("none"),
   recurrenceEndsOn: date("recurrence_ends_on", { mode: "string" }),
   recurrenceCount: integer("recurrence_count"),
+  updatedAt: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
 });
 
 /** Per-occurrence exceptions to a recurring event: keyed by the occurrence's ORIGINAL start. */
@@ -140,6 +154,7 @@ export const eventOccurrenceOverrides = pgTable(
     title: text("title"),
     description: text("description"),
     expectedHeadcount: integer("expected_headcount"),
+    updatedAt: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
   },
   (t) => [unique("event_occurrence_overrides_event_start_uq").on(t.eventId, t.originalStart)],
 );
@@ -196,6 +211,7 @@ export const hostAvailability = pgTable("host_availability", {
   startAt: ts("start_at").notNull(),
   endAt: ts("end_at").notNull(),
   note: text("note"),
+  updatedAt: ts("updated_at").notNull().defaultNow().$onUpdate(() => new Date()),
 });
 
 export const eventAttendees = pgTable(
@@ -224,6 +240,9 @@ export const games = pgTable("games", {
   conditionNotes: text("condition_notes"),
   available: boolean("available").notNull().default(true),
   notes: text("notes"),
+  /** An expansion points at its base game; deleting the base just un-stacks it. */
+  parentGameId: integer("parent_game_id").references((): AnyPgColumn => games.id, { onDelete: "set null" }),
+  isExpansion: boolean("is_expansion").notNull().default(false),
 });
 
 export const eventGames = pgTable(
@@ -245,6 +264,8 @@ export const gameRequests = pgTable("game_requests", {
   forDate: date("for_date", { mode: "string" }),
   note: text("note"),
   decisionNote: text("decision_note"),
+  /** Expansions the requester wants along with the base game */
+  expansionIds: integer("expansion_ids").array().notNull().default([]),
   status: gameRequestStatus("status").notNull().default("pending"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
@@ -403,4 +424,198 @@ export const userActions = pgTable("user_actions", {
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   kind: text("kind").notNull(),
   createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** ADMIN ONLY: things a guest likes (for grocery runs). Never read by a visitor path. */
+export const guestFavorites = pgTable("guest_favorites", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  category: favoriteCategory("category").notNull().default("snack"),
+  item: text("item").notNull(),
+  notes: text("notes"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export interface RecipeIngredient {
+  name: string;
+  qty: number | null;
+  unit: string | null;
+  aisle: string;
+}
+
+export const recipes = pgTable("recipes", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  servings: integer("servings").notNull().default(4),
+  ingredients: jsonb("ingredients").$type<RecipeIngredient[]>().notNull().default([]),
+  instructions: text("instructions"),
+  link: text("link"),
+  tags: text("tags").array().notNull().default([]),
+});
+
+export const mealPlanEntries = pgTable("meal_plan_entries", {
+  id: serial("id").primaryKey(),
+  date: date("date", { mode: "string" }).notNull(),
+  slot: mealSlot("slot").notNull().default("dinner"),
+  recipeId: integer("recipe_id").references(() => recipes.id, { onDelete: "set null" }),
+  freeText: text("free_text"),
+  /** null = auto from the day's headcount */
+  servings: integer("servings"),
+  notes: text("notes"),
+});
+
+export const groceryLists = pgTable("grocery_lists", {
+  id: serial("id").primaryKey(),
+  weekStart: date("week_start", { mode: "string" }).notNull().unique(),
+  includeNearby: boolean("include_nearby").notNull().default(false),
+  includeRsvp: boolean("include_rsvp").notNull().default(false),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const groceryItems = pgTable("grocery_items", {
+  id: serial("id").primaryKey(),
+  listId: integer("list_id").notNull().references(() => groceryLists.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  qty: numeric("qty", { mode: "number" }),
+  unit: text("unit"),
+  aisle: text("aisle").notNull().default("other"),
+  sources: jsonb("sources").$type<string[]>().notNull().default([]),
+  checked: boolean("checked").notNull().default(false),
+  manual: boolean("manual").notNull().default(false),
+  sourceKey: text("source_key"),
+});
+
+/** ADMIN ONLY: grouped application errors (one row per fingerprint). Never stores bodies, cookies or tokens. */
+export const appErrors = pgTable("app_errors", {
+  id: serial("id").primaryKey(),
+  fingerprint: text("fingerprint").notNull().unique(),
+  source: errorSource("source").notNull().default("server"),
+  message: text("message").notNull(),
+  stack: text("stack"),
+  route: text("route"),
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  count: integer("count").notNull().default(1),
+  firstSeen: ts("first_seen").notNull().defaultNow(),
+  lastSeen: ts("last_seen").notNull().defaultNow(),
+  resolvedAt: ts("resolved_at"),
+  lastAlertedAt: ts("last_alerted_at"),
+});
+
+/** ADMIN ONLY: metadata for encrypted database backups. The blob URL is server-side only and never sent to a browser. */
+export const backups = pgTable("backups", {
+  id: serial("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  blobUrl: text("blob_url"),
+  size: integer("size").notNull().default(0),
+  rowCounts: jsonb("row_counts").$type<Record<string, number>>().notNull().default({}),
+  schemaVersion: text("schema_version"),
+  status: text("status").notNull().default("ok"),
+  error: text("error"),
+  trigger: text("trigger").notNull().default("daily"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** Doodle-style polls. Visibility is enforced in src/lib/polls-data.ts (selected-audience polls are invisible to non-invitees). */
+export const polls = pgTable("polls", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  description: text("description"),
+  kind: pollKind("kind").notNull().default("dates"),
+  eventKind: eventKind("event_kind").notNull().default("game_night"),
+  locationNote: text("location_note"),
+  createdById: integer("created_by_id").references(() => users.id, { onDelete: "set null" }),
+  audience: pollAudience("audience").notNull().default("everyone_signed_in"),
+  deadline: ts("deadline"),
+  status: pollStatus("status").notNull().default("open"),
+  resultEventId: integer("result_event_id").references(() => events.id, { onDelete: "set null" }),
+  resultText: text("result_text"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const pollOptions = pgTable("poll_options", {
+  id: serial("id").primaryKey(),
+  pollId: integer("poll_id").notNull().references(() => polls.id, { onDelete: "cascade" }),
+  startAt: ts("start_at"),
+  endAt: ts("end_at"),
+  label: text("label"),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+export const pollInvitees = pgTable(
+  "poll_invitees",
+  {
+    pollId: integer("poll_id").notNull().references(() => polls.id, { onDelete: "cascade" }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.pollId, t.userId] })],
+);
+
+export const pollVotes = pgTable(
+  "poll_votes",
+  {
+    id: serial("id").primaryKey(),
+    pollId: integer("poll_id").notNull().references(() => polls.id, { onDelete: "cascade" }),
+    optionId: integer("option_id").notNull().references(() => pollOptions.id, { onDelete: "cascade" }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    answer: pollAnswer("answer").notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [unique("poll_votes_option_user_uq").on(t.optionId, t.userId)],
+);
+
+/** The one connected Google account (an admin) and its "Game Palace" secondary calendar. Refresh token is AES-256-GCM encrypted. */
+export const calendarConnections = pgTable("calendar_connections", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  googleEmail: text("google_email"),
+  refreshTokenEnc: text("refresh_token_enc").notNull(),
+  scope: text("scope"),
+  calendarId: text("calendar_id").notNull(),
+  syncToken: text("sync_token"),
+  channelId: text("channel_id"),
+  channelToken: text("channel_token"),
+  channelResourceId: text("channel_resource_id"),
+  channelExpiresAt: ts("channel_expires_at"),
+  includeChores: boolean("include_chores").notNull().default(true),
+  sharedWith: text("shared_with").array().notNull().default([]),
+  syncingSince: ts("syncing_since"),
+  lastSyncAt: ts("last_sync_at"),
+  lastSyncOk: boolean("last_sync_ok"),
+  lastError: text("last_error"),
+  needsReconnect: boolean("needs_reconnect").notNull().default(false),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** Maps an app item (stay / event occurrence / away block / chore day) to its Google event; `hash` is what Google is known to hold. */
+export const calendarEventLinks = pgTable(
+  "calendar_event_links",
+  {
+    id: serial("id").primaryKey(),
+    itemKey: text("item_key").notNull(),
+    googleEventId: text("google_event_id").notNull(),
+    hash: text("hash").notNull(),
+    syncedAt: ts("synced_at").notNull().defaultNow(),
+  },
+  (t) => [unique("calendar_event_links_key_uq").on(t.itemKey), unique("calendar_event_links_gid_uq").on(t.googleEventId)],
+);
+
+/** Reconcile requests queued by app changes; processed right after the action, and retried by the daily job / "Sync now". */
+export const calendarOutbox = pgTable("calendar_outbox", {
+  id: serial("id").primaryKey(),
+  reason: text("reason"),
+  status: text("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  processedAt: ts("processed_at"),
+});
+
+export const calendarSyncLog = pgTable("calendar_sync_log", {
+  id: serial("id").primaryKey(),
+  at: ts("at").notNull().defaultNow(),
+  direction: text("direction").notNull(),
+  action: text("action").notNull(),
+  itemKey: text("item_key"),
+  detail: text("detail"),
+  ok: boolean("ok").notNull().default(true),
 });

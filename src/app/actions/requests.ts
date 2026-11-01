@@ -11,6 +11,7 @@ import { notifyUser } from "@/lib/notify";
 import { applyChange } from "@/lib/requests";
 import { hasBlock } from "@/lib/rules";
 import { syncCleaning } from "@/lib/sync";
+import { calendarTouched } from "@/lib/gcal-sync";
 import { warningsForRequest } from "@/lib/gamewarn";
 import { getCurrentUser } from "@/lib/authz";
 
@@ -53,6 +54,7 @@ async function approveStayCore(id: number, o: { roomId: number | null; override:
     await addAdminComment("stay", id, o.message);
     for (const g of guests) await notifyUser(g, { kind: "decision", category: "decisions", title: "Your stay request was declined", body: o.message, href: `/my-stays/${id}`, dedupeKey: `decision:stay:${id}:declined:${Date.now()}` });
     await syncCleaning();
+    await calendarTouched("requests");
     refresh();
     return { ok: true, message: "Declined." };
   }
@@ -68,6 +70,7 @@ async function approveStayCore(id: number, o: { roomId: number | null; override:
   await addAdminComment("stay", id, o.message);
   for (const g of guests) await notifyUser(g, { kind: "decision", category: "decisions", title: "Your stay was approved", body: o.message ?? "See the details and the house guide.", href: `/my-stays/${id}`, dedupeKey: `decision:stay:${id}:approved` });
   await syncCleaning();
+  await calendarTouched("requests");
   refresh();
   return { ok: true, message: "Approved." };
 }
@@ -105,6 +108,7 @@ async function decideChangeCore(id: number, o: { approve: boolean; override: boo
   await addAdminComment("change", id, o.message);
   for (const g of guests) await notifyUser(g, { kind: "decision", category: "decisions", title: change.proposedCancel ? "Your stay was cancelled as requested" : "Your change was approved", body: o.message, href: `/my-stays/${stay.id}`, dedupeKey: `decision:change:${id}` });
   await syncCleaning();
+  await calendarTouched("requests");
   refresh();
   return { ok: true, message: "Approved." };
 }

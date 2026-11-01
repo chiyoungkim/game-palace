@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { loadHouse } from "@/lib/data";
+import { resolveGameTarget } from "@/lib/expansions-data";
 import { warningsForRequest } from "@/lib/gamewarn";
 import { checkbox, idField, localDate, optInt, optStr, parseForm, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
 import { dayKey } from "@/lib/time";
@@ -28,6 +29,8 @@ const gameForm = z.object({
   location: optStr,
   conditionNotes: optStr,
   available: checkbox,
+  isExpansion: checkbox,
+  parentGameId: idField,
 });
 
 export async function saveGame(_prev: ActionState, fd: FormData): Promise<ActionState> {
@@ -48,8 +51,21 @@ export async function saveGame(_prev: ActionState, fd: FormData): Promise<Action
     }
   }
   const { id, tags, ...rest } = d;
+  const dbx = await getDb();
+  const parentGameId = rest.parentGameId;
+  if (parentGameId != null) {
+    const parent = (await dbx.select().from(schema.games).where(eq(schema.games.id, parentGameId)))[0];
+    if (!parent || parent.id === id) return { error: "Choose a different base game." };
+    if (parent.parentGameId != null) return { error: `${parent.name} is itself an expansion; pick its base game.` };
+    if (id) {
+      const kids = await dbx.select({ id: schema.games.id }).from(schema.games).where(eq(schema.games.parentGameId, id));
+      if (kids.length > 0) return { error: "This game has expansions of its own, so it can't become an expansion." };
+    }
+  }
   const values = {
     ...rest,
+    parentGameId,
+    isExpansion: rest.isExpansion || parentGameId != null,
     imageUrl,
     tags: (tags ?? "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean),
   };
@@ -84,6 +100,8 @@ const requestForm = z.object({
   note: optStr,
 });
 
+const expansionList = (fd: FormData) => fd.getAll("expansionIds").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+
 export async function createGameRequest(_prev: ActionState, fd: FormData): Promise<ActionState> {
   await requireAdmin();
   const parsed = parseForm(requestForm, fd);
@@ -99,8 +117,11 @@ export async function createGameRequest(_prev: ActionState, fd: FormData): Promi
     if (!forDate) return { error: "Choose a date (or a stay) to reserve the game for." };
   }
   const db = await getDb();
+  const target = await resolveGameTarget(d.gameId as number, expansionList(fd));
+  if (!target) return { error: "Game not found." };
   await db.insert(schema.gameRequests).values({
-    gameId: d.gameId as number,
+    gameId: target.gameId,
+    expansionIds: target.expansionIds,
     requestedById: d.requestedById as number,
     kind: d.kind,
     stayId: d.stayId,

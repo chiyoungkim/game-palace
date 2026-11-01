@@ -66,7 +66,7 @@ export function buildPalaceItems(input: PalaceInput): Record<string, PalaceItem[
   };
 
   for (const e of input.events) {
-    if (e.status !== "confirmed" || e.visibility === "private") continue;
+    if (e.status !== "confirmed" || e.visibility !== "public") continue;
     for (const day of daysCovered(e.startAt, e.endAt, tz)) {
       push({
         key: `event-${e.id}-${e.originalStart?.getTime() ?? 0}-${day}`,

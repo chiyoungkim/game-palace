@@ -40,6 +40,20 @@ export default async function Welcome() {
         <p className="mt-0.5 text-sm text-muted">Welcome to {h.houseName}.</p>
       </div>
 
+      {h.polls.length > 0 && (
+        <section className="card p-4" aria-label="Polls to vote on" data-testid="home-polls">
+          <h2 className="mb-1 text-base font-semibold text-walnut">🗳 Vote</h2>
+          <ul className="divide-y divide-line">
+            {h.polls.slice(0, 4).map((p) => (
+              <li key={p.id}><Link href={`/welcome/polls/${p.id}`} className="flex items-center justify-between gap-3 py-2.5" data-testid="home-poll">
+                <span className="font-medium">Vote: {p.title}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${p.iVoted ? "bg-moss/15 text-moss" : "bg-amber/20 text-amber"}`}>{p.iVoted ? "Voted" : "Open"}</span>
+              </Link></li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {n ? (
         <section className="card overflow-hidden" aria-label="Your next stay" data-testid="your-stays">
           <div className="bg-walnut px-4 py-3 text-[#f6ead4]">

@@ -12,6 +12,7 @@ const TABS: { href: string; label: string; icon: string; exact?: boolean }[] = [
 ];
 const MORE: { href: string; label: string; icon: string; exact?: boolean }[] = [
   { href: "/welcome/events", label: "Events", icon: "🎉" },
+  { href: "/welcome/polls", label: "Polls", icon: "🗳" },
   { href: "/shelf", label: "Game library", icon: "🎲" },
   { href: "/guide", label: "House guide", icon: "📖" },
   { href: "/profile", label: "Profile", icon: "🙂" },

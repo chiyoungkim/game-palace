@@ -7,6 +7,7 @@ import { getDb, schema } from "@/db";
 import { ensureSettings, newToken } from "@/lib/data";
 import { checkbox, idField, localDateTime, optStr, parseForm, reqInt, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
 import { syncCleaning } from "@/lib/sync";
+import { calendarTouched } from "@/lib/gcal-sync";
 import { parseLocalInput } from "@/lib/time";
 
 const refresh = () => revalidatePath("/", "layout");
@@ -72,6 +73,7 @@ export async function addAvailability(_prev: ActionState, fd: FormData): Promise
   if (endAt <= startAt) return { error: "End must be after start." };
   const db = await getDb();
   await db.insert(schema.hostAvailability).values({ kind: parsed.data.kind, startAt, endAt, note: parsed.data.note });
+  await calendarTouched("availability");
   refresh();
   return { ok: true, message: "Block added." };
 }
@@ -82,6 +84,7 @@ export async function deleteAvailability(fd: FormData) {
   if (!parsed.ok) return;
   const db = await getDb();
   await db.delete(schema.hostAvailability).where(eq(schema.hostAvailability.id, parsed.data.id as number));
+  await calendarTouched("availability");
   refresh();
 }
 

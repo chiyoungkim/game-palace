@@ -1,3 +1,4 @@
+import { loadOpenPolls } from "./polls-data";
 import { asc, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import type { SessionUser } from "./authz";
@@ -286,15 +287,15 @@ export async function loadRequestForm(viewer: Viewer, now: Date): Promise<Reques
 export async function loadGuestLibrary(viewer: Viewer, now: Date) {
   const house = await loadHouse();
   const db = await getDb();
-  const [games, reqs] = await Promise.all([db.select().from(schema.games).orderBy(asc(schema.games.name)), db.select().from(schema.gameRequests)]);
+  const [games, reqs] = await Promise.all([db.select({ id: schema.games.id, name: schema.games.name }).from(schema.games).orderBy(asc(schema.games.name)), db.select().from(schema.gameRequests)]);
   const gameById = new Map(games.map((g) => [g.id, g]));
   const myStays = (await myStayCards(viewer, house, now)).filter((c) => c.bucket !== "past").map((c) => ({ id: c.id, arriveAt: c.arriveAt, departAt: c.departAt }));
   const mine = reqs
     .filter((r) => r.requestedById === viewer.id && r.status !== "cancelled")
     .sort((a, b) => b.id - a.id)
-    .map((r) => ({ id: r.id, gameName: gameById.get(r.gameId)?.name ?? "A game", kind: r.kind, status: r.status, forDate: r.forDate, decisionNote: r.decisionNote }));
+    .map((r) => ({ id: r.id, gameName: gameById.get(r.gameId)?.name ?? "A game", expansions: (r.expansionIds ?? []).map((x) => gameById.get(x)?.name).filter((n): n is string => !!n), kind: r.kind, status: r.status, forDate: r.forDate, decisionNote: r.decisionNote }));
   const reserved: ReservedDate[] = reservedDates(reqs, dayKey(now, house.settings.timezone));
-  return { tz: house.settings.timezone, games, mine, reserved, myStays };
+  return { tz: house.settings.timezone, mine, reserved, myStays };
 }
 
 /* ---------------- home ---------------- */
@@ -331,6 +332,7 @@ export async function loadHome(viewer: Viewer, now: Date) {
     inTown,
     events,
     unread,
+    polls: await loadOpenPolls(viewer, now),
   };
 }
 

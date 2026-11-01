@@ -46,6 +46,13 @@ export default async function SettingsPage() {
             <Submit>Save settings</Submit>
           </ActionForm>
         </Section>
+        <Section title="Health and backups">
+          <ul className="space-y-2 text-sm">
+            <li><Link className="link" href="/settings/errors">Errors</Link> <span className="text-muted">: what went wrong inside the app</span></li>
+            <li><Link className="link" href="/settings/backups">Backups</Link> <span className="text-muted">: encrypted daily copies of your data</span></li>
+            <li><Link className="link" href="/settings/calendar">Google Calendar</Link> <span className="text-muted">: two-way sync with a &quot;Game Palace&quot; calendar</span></li>
+          </ul>
+        </Section>
         <Section title="Calendar feed (ICS)">
           <p className="mb-2 text-sm text-muted">
             Subscribe in Google Calendar via “Other calendars → From URL”. It lists approved stays, confirmed events, away blocks and open cleaning tasks.

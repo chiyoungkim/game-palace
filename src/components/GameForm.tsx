@@ -1,9 +1,10 @@
 import { saveGame } from "@/app/actions/library";
 import { ActionForm, BggLookup, Submit } from "@/components/client";
+import { ParentPicker } from "@/components/ParentPicker";
 import { Check, Field, Hidden } from "@/components/ui";
 import type { Game } from "@/lib/data";
 
-export function GameForm({ game }: { game?: Game }) {
+export function GameForm({ game, bases = [] }: { game?: Game; bases?: { id: number; name: string }[] }) {
   const bgg = !!process.env.BGG_API_TOKEN;
   return (
     <ActionForm action={saveGame} className="card space-y-4 p-4 sm:p-6">
@@ -31,6 +32,13 @@ export function GameForm({ game }: { game?: Game }) {
         <Field label="BoardGameGeek id"><input type="number" name="bggId" className="input" defaultValue={game?.bggId ?? ""} /></Field>
         <Field label="Condition notes" className="sm:col-span-2"><input name="conditionNotes" className="input" defaultValue={game?.conditionNotes ?? ""} placeholder="Missing 2 meeples" /></Field>
       </div>
+      <fieldset className="rounded-lg border border-line p-3">
+        <legend className="px-1 text-sm font-semibold text-walnut">Expansion?</legend>
+        <Field label="This is an expansion of…" hint="Pick the base game; it will stack behind it on the shelf. Leave empty for a regular game.">
+          <ParentPicker bases={bases.filter((b) => b.id !== game?.id)} defaultValue={game?.parentGameId ?? null} />
+        </Field>
+        <Check name="isExpansion" label="Mark as expansion even without a base game" defaultChecked={game?.isExpansion} />
+      </fieldset>
       <Check name="available" label="Available to borrow / play" defaultChecked={game ? game.available : true} />
       <Submit>{game ? "Save game" : "Add to library"}</Submit>
     </ActionForm>

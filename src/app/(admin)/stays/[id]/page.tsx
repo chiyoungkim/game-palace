@@ -6,6 +6,7 @@ import { getDb, schema } from "@/db";
 import { approveStay, assignRoom, cancelStay, declineStay, reopenStay } from "@/app/actions/stays";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import { Badge, Check, Hidden, LinkButton, PageHeader, Section, Warnings } from "@/components/ui";
+import { likesLines } from "@/lib/favorites-data";
 import { guestLabel, loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { fmtDay, fmtRange, fmtShort, nights } from "@/lib/format";
 import { checkStay, hasBlock } from "@/lib/rules";
@@ -47,6 +48,7 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
     ["Event", event ? <Link key="e" className="link" href={stay.eventOccurrenceStart ? `/events/${event.id}?o=${encodeURIComponent(stay.eventOccurrenceStart.toISOString())}` : `/events/${event.id}`}>{event.title}{stay.eventOccurrenceStart ? ` · ${fmtDay(stay.eventOccurrenceStart, house.settings.timezone)}` : ""}</Link> : null],
   ];
 
+  const likes = [...(await likesLines([guest, partner].filter((x): x is NonNullable<typeof x> => !!x).map((u) => ({ id: u.id, name: u.name }))) ).values()];
   return (
     <>
       <PageHeader
@@ -62,6 +64,12 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
       />
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-3">
+          {likes.length > 0 && (
+            <div className="rounded-xl border border-plum/40 bg-plum/5 px-4 py-3 text-sm" data-testid="likes-line">
+              <p className="mb-1 text-xs font-semibold text-plum">🔒 Admin only</p>
+              {likes.map((l) => <p key={l}>🛒 {l}</p>)}
+            </div>
+          )}
           <Section title="Details">
             <dl className="divide-y divide-line text-sm">
               {rows.filter(([, v]) => v).map(([k, v]) => (

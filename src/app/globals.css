@@ -102,3 +102,10 @@ a:hover > .game-box, a:focus-visible > .game-box { transform: translateY(-8px) r
 
 /* ---------- Month grid ---------- */
 .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+
+/* ---------- Expansion stacks ---------- */
+.shelf-stack { position: relative; width: calc(100% - 16px); max-width: 92px; transform: translateX(-8px); }
+.shelf-stack > .game-box { max-width: none; position: relative; z-index: 5; }
+.stack-back { position: absolute; z-index: calc(4 - var(--i)); aspect-ratio: 3 / 4; border-radius: 3px; box-shadow: 2px -1px 0 rgba(0,0,0,.3), inset 0 0 0 1px rgba(255,255,255,.2); overflow: hidden; }
+.stack-back img { width: 100%; height: 100%; object-fit: cover; }
+.stack-badge { position: absolute; z-index: 10; right: -8px; bottom: 22px; min-width: 24px; padding: 1px 6px; border-radius: 999px; background: #b4532a; color: #fff; font-size: 11px; font-weight: 700; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.5); }

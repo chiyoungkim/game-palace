@@ -8,8 +8,8 @@ import { loadProfile } from "@/lib/portal-data";
 
 export const metadata = { title: "Profile · Game Palace" };
 
-const GUEST_CATS: NotifyCategory[] = ["decisions", "comments", "reminders"];
-const ADMIN_CATS: NotifyCategory[] = ["requests", "digest"];
+const GUEST_CATS: NotifyCategory[] = ["decisions", "comments", "reminders", "polls"];
+const ADMIN_CATS: NotifyCategory[] = ["requests", "digest", "alerts"];
 
 export default async function Profile() {
   const user = await requireUserPage();

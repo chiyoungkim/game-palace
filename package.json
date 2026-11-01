@@ -14,7 +14,9 @@
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
-    "db:seed": "tsx scripts/seed.ts"
+    "db:seed": "tsx scripts/seed.ts",
+    "db:export": "tsx scripts/export.ts",
+    "db:restore": "tsx scripts/restore.ts"
   },
   "dependencies": {
     "@date-fns/tz": "1.5.0",

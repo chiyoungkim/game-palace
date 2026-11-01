@@ -1,5 +1,6 @@
 "use server";
 
+import { calendarTouched } from "@/lib/gcal-sync";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -109,6 +110,7 @@ export async function saveChore(_prev: ActionState, fd: FormData): Promise<Actio
   } else {
     await db.insert(schema.chores).values(v);
   }
+  await calendarTouched("chores");
   refresh();
   return { ok: true, message: "Chore saved." };
 }
@@ -119,6 +121,7 @@ export async function deleteChore(fd: FormData) {
   if (!parsed.ok) return;
   const db = await getDb();
   await db.delete(schema.chores).where(eq(schema.chores.id, parsed.data.id as number));
+  await calendarTouched("chores");
   refresh();
 }
 
@@ -146,6 +149,7 @@ export async function completeChore(fd: FormData) {
   });
   // finishing it ends any snooze
   await db.update(schema.chores).set({ snoozedUntil: null }).where(eq(schema.chores.id, chore.id));
+  await calendarTouched("chores");
   refresh();
 }
 
@@ -164,6 +168,7 @@ export async function skipChore(fd: FormData) {
   if (!due.dueDay) return;
   await db.insert(schema.choreCompletions).values({ choreId: chore.id, doneByUserId: me?.id ?? null, skipped: true, forDate: due.dueDay, note: "Skipped" });
   await db.update(schema.chores).set({ snoozedUntil: null }).where(eq(schema.chores.id, chore.id));
+  await calendarTouched("chores");
   refresh();
 }
 
@@ -178,6 +183,7 @@ export async function snoozeChore(fd: FormData) {
   if (!untilDay || untilDay <= today) return;
   const db = await getDb();
   await db.update(schema.chores).set({ snoozedUntil: parseLocalInput(untilDay, timezone) }).where(eq(schema.chores.id, parsed.data.id as number));
+  await calendarTouched("chores");
   refresh();
 }
 
@@ -187,6 +193,7 @@ export async function unsnoozeChore(fd: FormData) {
   if (!parsed.ok) return;
   const db = await getDb();
   await db.update(schema.chores).set({ snoozedUntil: null }).where(eq(schema.chores.id, parsed.data.id as number));
+  await calendarTouched("chores");
   refresh();
 }
 
@@ -197,6 +204,7 @@ export async function deleteChoreCompletion(fd: FormData) {
   if (!parsed.ok) return;
   const db = await getDb();
   await db.delete(schema.choreCompletions).where(and(eq(schema.choreCompletions.id, parsed.data.id as number)));
+  await calendarTouched("chores");
   refresh();
 }
 

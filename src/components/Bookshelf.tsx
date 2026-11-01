@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { GameBox } from "@/components/GameBox";
+import { expansionColors } from "@/lib/expansions";
+import { hueOf } from "@/lib/format";
 
 export interface ShelfGame {
   id: number;
@@ -8,6 +10,7 @@ export interface ShelfGame {
   imageUrl: string | null;
   minPlayers: number | null;
   maxPlayers: number | null;
+  expansions?: ShelfGame[];
 }
 
 export const playersLabel = (g: Pick<ShelfGame, "minPlayers" | "maxPlayers">) =>
@@ -21,7 +24,20 @@ export function Bookshelf({ games, hrefFor, selectedId }: { games: ShelfGame[]; 
         {games.map((g) => (
           <div key={g.id} className="shelf-cell">
             <Link href={hrefFor(g.id)} aria-label={g.name} className={`block w-full ${selectedId === g.id ? "drop-shadow-[0_0_8px_rgba(255,200,120,.9)]" : ""}`} data-game={g.id}>
-              <GameBox name={g.name} kind={g.kind} imageUrl={g.imageUrl} players={playersLabel(g)} />
+              {g.expansions && g.expansions.length > 0 ? (
+                <span className="shelf-stack" data-testid="stack" data-expansions={g.expansions.length}>
+                  {g.expansions.slice(0, 3).map((e, i) => (
+                    <span key={e.id} className="stack-back" style={{ ["--i" as string]: i, top: -(i + 1) * 5, right: -(i + 1) * 5, width: `${96 - i * 3}%`, background: e.imageUrl ? "#222" : `linear-gradient(155deg, ${expansionColors(hueOf(g.name))[0]}, ${expansionColors(hueOf(g.name))[1]})` }} data-expansion={e.id} title={e.name}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      {e.imageUrl && <img src={e.imageUrl} alt="" loading="lazy" />}
+                    </span>
+                  ))}
+                  <GameBox name={g.name} kind={g.kind} imageUrl={g.imageUrl} players={playersLabel(g)} />
+                  <span className="stack-badge" aria-label={`${g.expansions.length} expansion${g.expansions.length === 1 ? "" : "s"}`}>+{g.expansions.length}</span>
+                </span>
+              ) : (
+                <GameBox name={g.name} kind={g.kind} imageUrl={g.imageUrl} players={playersLabel(g)} />
+              )}
             </Link>
           </div>
         ))}
