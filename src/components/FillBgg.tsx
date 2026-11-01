@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { fillFromBgg } from "@/app/actions/import";
 import { Submit } from "@/components/client";
 
+/** Fills only what is missing (and never a field you edited by hand). The full refresh lives in BggRefreshPanel. */
 export function FillBgg() {
   const [state, action] = useActionState(async () => fillFromBgg(), null);
   return (

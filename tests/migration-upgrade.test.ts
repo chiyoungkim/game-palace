@@ -391,9 +391,79 @@ describe("calendar sync migration (0010) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0010 are additive", () => {
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql"])("%s contains no destructive statements", (file) => {
+describe("decimal complexity migration (0011) on a populated database", () => {
+  it("widens games.complexity to numeric(3,2) keeping every value, and adds the settings flag", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(11) }); // production as of 0010
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into games (name, complexity) values ('Wingspan', 3), ('Codenames', 1), ('Gloomhaven', 5), ('Unrated', null);
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(12) });
+    const rows = (await client.query<{ name: string; complexity: string | null }>("select name, complexity from games order by id")).rows;
+    expect(rows.map((r) => (r.complexity == null ? null : Number(r.complexity)))).toEqual([3, 1, 5, null]);
+    expect(rows[0].complexity).toBe("3.00");
+    await client.exec("update games set complexity = 2.45 where name = 'Wingspan'");
+    expect(Number((await client.query<{ complexity: string }>("select complexity from games where name = 'Wingspan'")).rows[0].complexity)).toBe(2.45);
+    expect((await client.query<{ complexity_refreshed: boolean }>("select complexity_refreshed from settings")).rows[0].complexity_refreshed).toBe(false);
+    await client.close();
+  }, 60000);
+});
+
+describe("BGG refresh + locks migration (0012) on a populated database", () => {
+  it("keeps every game, turns sync on only for BGG-linked games, locks nothing, and defaults the weekly refresh off", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(12) }); // production as of 0011
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into games (name, bgg_id, complexity, play_time_minutes, image_url, notes, location) values
+        ('Wingspan', 266192, 2.44, 70, 'http://i/w', 'lent to Sam', 'Shelf 1'),
+        ('Catan', 13, 2.32, 60, null, null, null),
+        ('Home brew', null, 3, 30, null, 'house rules', 'Den');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(13) });
+    const rows = (await client.query<{ name: string; bgg_sync: boolean; bgg_locked_fields: string[]; bgg_last_refreshed_at: string | null; year_published: number | null; complexity: string; notes: string | null; location: string | null }>("select * from games order by id")).rows;
+    expect(rows.map((r) => [r.name, r.bgg_sync])).toEqual([["Wingspan", true], ["Catan", true], ["Home brew", false]]);
+    expect(rows.every((r) => r.bgg_locked_fields.length === 0 && r.bgg_last_refreshed_at == null && r.year_published == null)).toBe(true);
+    expect(rows.map((r) => Number(r.complexity))).toEqual([2.44, 2.32, 3]);
+    expect(rows[0].notes).toBe("lent to Sam");
+    expect(rows[2].location).toBe("Den");
+    expect((await client.query<{ bgg_weekly_refresh: boolean }>("select bgg_weekly_refresh from settings")).rows[0].bgg_weekly_refresh).toBe(false);
+    await client.exec("insert into bgg_refresh_runs (total_games) values (3)");
+    const run = (await client.query<{ status: string; trigger: string; processed_games: number }>("select * from bgg_refresh_runs")).rows[0];
+    expect([run.status, run.trigger, run.processed_games]).toEqual(["running", "manual", 0]);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0012 are additive", () => {
+  it("0012 only creates a table, adds columns, and switches sync on for games that already have a BGG id", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0012_bgg_refresh_locks.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts.map((x) => x.split(/\s+/).slice(0, 3).join(" "))).toEqual(["CREATE TABLE \"bgg_refresh_runs\"", "ALTER TABLE \"games\"", "ALTER TABLE \"games\"", "ALTER TABLE \"games\"", "ALTER TABLE \"games\"", "ALTER TABLE \"settings\"", "UPDATE \"games\" SET"]);
+    expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
+    expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
+  });
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
+  });
+  it("0011 only widens one column (integer -> numeric(3,2)) and adds one column", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0011_decimal_complexity.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts).toEqual([
+      'ALTER TABLE "games" ALTER COLUMN "complexity" SET DATA TYPE numeric(3, 2);',
+      'ALTER TABLE "settings" ADD COLUMN "complexity_refreshed" boolean DEFAULT false NOT NULL;',
+    ]);
   });
 });

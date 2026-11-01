@@ -4,18 +4,22 @@ import { asc } from "drizzle-orm";
 import { createGameRequest } from "@/app/actions/library";
 import { ActionForm, Submit } from "@/components/client";
 import { GameBox } from "@/components/GameBox";
+import { BggRefreshPanel } from "@/components/BggRefreshPanel";
 import { FillBgg } from "@/components/FillBgg";
+import { getBggRefreshStatus } from "@/app/actions/bgg-refresh";
 import { BggCredit, Bookshelf, playersLabel } from "@/components/Bookshelf";
 import { Badge, Empty, Field, Hidden, LinkButton, PageHeader } from "@/components/ui";
 import { getDb, schema } from "@/db";
 import { guestLabel, loadHouse } from "@/lib/data";
-import { fmtDay } from "@/lib/format";
+import { fmtComplexity, fmtDay } from "@/lib/format";
 import { groupShelf, groupSupportsPlayers, playersSummary } from "@/lib/expansions";
 import { ExpansionList, ExpansionPicks } from "@/components/GamePanelParts";
 
 export const maxDuration = 60;
 
-type SP = { players?: string; time?: string; tag?: string; q?: string; kind?: string; game?: string };
+const MAXC: [string, string][] = [["", "Any"], ["1.5", "up to 1.5"], ["2", "up to 2"], ["2.5", "up to 2.5"], ["3", "up to 3"], ["3.5", "up to 3.5"], ["4", "up to 4"], ["5", "up to 5"]];
+
+type SP = { maxc?: string; players?: string; time?: string; tag?: string; q?: string; kind?: string; game?: string };
 
 export default async function LibraryPage({ searchParams }: { searchParams: Promise<SP> }) {
   await requireAdminPage();
@@ -30,6 +34,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
   const players = sp.players ? Number(sp.players) : null;
   const time = sp.time ? Number(sp.time) : null;
   const q = sp.q?.trim().toLowerCase();
+  const maxc = sp.maxc ? Number(sp.maxc) : null;
   const groups = groupShelf(all).filter((grp) => {
     const members = [grp.game, ...grp.expansions];
     const any = (f: (g: (typeof all)[number]) => boolean) => members.some(f);
@@ -37,6 +42,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
       (!players || groupSupportsPlayers(grp, players)) &&
       (!time || any((g) => (g.playTimeMinutes ?? 0) <= time)) &&
       (!sp.tag || any((g) => g.tags.includes(sp.tag as string))) &&
+      (!maxc || (grp.game.complexity != null && grp.game.complexity <= maxc)) &&
       (!sp.kind || grp.game.kind === sp.kind) &&
       (!q || any((g) => g.name.toLowerCase().includes(q)))
     );
@@ -70,9 +76,16 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
         }
       />
 
-      <form className="card mb-4 grid grid-cols-2 gap-3 p-3 sm:grid-cols-6" action="/library" role="search">
+      <BggRefreshPanel initial={await getBggRefreshStatus()} syncCount={all.filter((g) => g.bggSync && g.bggId != null).length} canRun={!!process.env.BGG_API_TOKEN} />
+
+      <form className="card mb-4 grid grid-cols-2 gap-3 p-3 sm:grid-cols-4 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]" action="/library" role="search">
         <Field label="Search" className="col-span-2"><input name="q" defaultValue={sp.q} className="input" placeholder="Name" /></Field>
         <Field label="Players"><input name="players" type="number" min={1} defaultValue={sp.players} className="input" placeholder="e.g. 4" /></Field>
+        <Field label="Max complexity">
+          <select name="maxc" defaultValue={sp.maxc ?? ""} className="input" data-testid="filter-maxc">
+            {MAXC.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </Field>
         <Field label="Max minutes"><input name="time" type="number" min={5} step={5} defaultValue={sp.time} className="input" placeholder="e.g. 60" /></Field>
         <Field label="Tag">
           <select name="tag" defaultValue={sp.tag ?? ""} className="input">
@@ -86,9 +99,9 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
         </div>
       </form>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="game-split" data-has-panel={selected ? "" : undefined}>
         {selected && (
-          <aside className="card order-first p-4 sm:p-5 lg:order-last lg:self-start" aria-label={`${selected.name} details`} data-testid="game-panel">
+          <aside className="card game-sheet p-4 sm:p-5" aria-label={`${selected.name} details`} data-testid="game-panel">
             <div className="flex gap-4">
               <div className="w-24 shrink-0 sm:w-28">
                 <GameBox name={selected.name} kind={selected.kind} imageUrl={selected.imageUrl} players={playersLabel(selected)} />
@@ -99,7 +112,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
                   {(selectedExps.length > 0 ? playersSummary(selected, selectedExps) : playersLabel(selected)) && <span className="badge bg-muted/15 text-muted" data-testid="players-summary">👥 {selectedExps.length > 0 ? playersSummary(selected, selectedExps) : playersLabel(selected)}</span>}
                   {selected.isExpansion && <span className="badge bg-plum/15 text-plum">expansion{selectedBase ? <> of <Link className="underline" href={keep({ game: String(selectedBase.id) })}>{selectedBase.name}</Link></> : null}</span>}
                   {selected.playTimeMinutes && <span className="badge bg-muted/15 text-muted">⏱ {selected.playTimeMinutes} min</span>}
-                  {selected.complexity && <span className="badge bg-muted/15 text-muted">🧠 {selected.complexity}/5</span>}
+                  {selected.complexity && <span className="badge bg-muted/15 text-muted">🧠 {fmtComplexity(selected.complexity)}/5</span>}
                   {!selected.available && <Badge tone="low">unavailable</Badge>}
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1">{selected.tags.map((t) => <span key={t} className="badge bg-brand/10 text-brand">{t}</span>)}</div>
@@ -177,7 +190,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
           </aside>
         )}
 
-        <div className={selected ? "lg:col-span-2" : "lg:col-span-3"}>
+        <div className="game-main min-w-0">
           {games.length === 0 ? (
             <Empty>No games match. {all.length === 0 ? "Add your first game!" : "Try clearing the filters."}</Empty>
           ) : (

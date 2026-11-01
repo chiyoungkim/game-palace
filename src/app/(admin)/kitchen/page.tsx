@@ -32,9 +32,9 @@ export default async function KitchenPage({ searchParams }: { searchParams: Prom
         </div>
         <Link className="btn btn-sm" href={href(shiftDayKey(weekStart, 7))}>Next →</Link>
       </div>
-      <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3" data-testid="meal-week">
+      <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3 min-[1600px]:grid-cols-7!" data-testid="meal-week">
         {data.days.map((day) => (
-          <section key={day.date} className="card p-3" data-testid="meal-day" data-date={day.date}>
+          <section key={day.date} className="card min-w-0 p-3" data-testid="meal-day" data-date={day.date}>
             <div className="flex items-baseline justify-between gap-2">
               <h3 className="font-display font-semibold">{day.label}</h3>
               <span className="text-sm text-muted" data-testid="headcount">{day.headcount} eating</span>

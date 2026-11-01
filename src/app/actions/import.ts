@@ -6,6 +6,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { requireAdmin } from "@/lib/forms";
 import { bggFindByName, fetchBggThings, mergeMissing } from "@/lib/bgg";
+import { omitLocked } from "@/lib/bgg-fields";
 import { bggBaseOf, resolveParents, suggestExpansionLinks } from "@/lib/expansions";
 import { filterRows, isDuplicate, parseCollection, type CollectionRow } from "@/lib/bggcsv";
 import { checkbox, type ActionState } from "@/lib/forms";
@@ -82,7 +83,7 @@ const rowSchema = z.object({
   minPlayers: z.number().int().positive().nullable(),
   maxPlayers: z.number().int().positive().nullable(),
   playTimeMinutes: z.number().int().positive().nullable(),
-  complexity: z.number().int().min(1).max(5).nullable(),
+  complexity: z.number().min(1).max(5).nullable(),
 });
 
 /** Step 2: import the rows the admin left ticked. Duplicates are re-checked server-side. */
@@ -109,7 +110,7 @@ export async function importBggRows(_prev: ActionState, fd: FormData): Promise<A
   if (fresh.length) {
     const inserted = await db
       .insert(schema.games)
-      .values(fresh.map((r) => ({ bggId: r.bggId, name: r.name, minPlayers: r.minPlayers, maxPlayers: r.maxPlayers, playTimeMinutes: r.playTimeMinutes, complexity: r.complexity, isExpansion: r.expansion, kind: "board" as const, tags: [] as string[] })))
+      .values(fresh.map((r) => ({ bggId: r.bggId, name: r.name, minPlayers: r.minPlayers, maxPlayers: r.maxPlayers, playTimeMinutes: r.playTimeMinutes, complexity: r.complexity, bggSync: r.bggId != null, isExpansion: r.expansion, kind: "board" as const, tags: [] as string[] })))
       .returning({ id: schema.games.id, bggId: schema.games.bggId, name: schema.games.name, isExpansion: schema.games.isExpansion });
     const everyone = [...(await db.select({ id: schema.games.id, bggId: schema.games.bggId, name: schema.games.name, isExpansion: schema.games.isExpansion }).from(schema.games))];
     const links = resolveParents(fresh.map((r, i) => ({ id: inserted[i].id, expansion: r.expansion, parentBggId: r.parentBggId, parentName: r.parentName })), everyone);
@@ -156,7 +157,7 @@ export async function fillFromBgg(): Promise<ActionState> {
   const db = await getDb();
   const games = await db.select().from(schema.games);
   const needs = (g: (typeof games)[number]) => g.minPlayers == null || g.maxPlayers == null || g.playTimeMinutes == null || g.complexity == null || !g.description?.trim() || !g.imageUrl?.trim();
-  const todo = games.filter(needs);
+  const todo = games.filter((g) => needs(g));
   if (todo.length === 0) return { ok: true, message: "Every game already has its details." };
 
   try {
@@ -171,7 +172,7 @@ export async function fillFromBgg(): Promise<ActionState> {
       const id = await bggFindByName(g.name, token);
       if (id) {
         ids.set(g.id, id);
-        await db.update(schema.games).set({ bggId: id }).where(eq(schema.games.id, g.id));
+        await db.update(schema.games).set({ bggId: id, bggSync: true }).where(eq(schema.games.id, g.id));
       }
     }
     const things = await fetchBggThings([...ids.values()], token);
@@ -180,7 +181,8 @@ export async function fillFromBgg(): Promise<ActionState> {
       const bid = ids.get(g.id);
       const t = bid ? things.get(bid) : undefined;
       if (!t) continue;
-      const patch = mergeMissing(g, t);
+      // gaps only, and never a field the admin edited by hand (locked)
+      const patch: Partial<typeof schema.games.$inferInsert> = omitLocked(mergeMissing(g, t), g.bggLockedFields);
       if (Object.keys(patch).length) {
         await db.update(schema.games).set(patch).where(eq(schema.games.id, g.id));
         filled++;

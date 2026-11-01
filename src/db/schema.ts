@@ -1,4 +1,5 @@
 import {
+  customType,
   pgTable,
   pgEnum,
   serial,
@@ -14,6 +15,12 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
+/** numeric(3,2) that reads back as a JS number (1.00-5.00). */
+const complexity = customType<{ data: number; driverData: string }>({
+  dataType: () => "numeric(3, 2)",
+  toDriver: (v) => v.toFixed(2),
+  fromDriver: (v) => Number(v),
+});
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
 export const pollKind = pgEnum("poll_kind", ["dates", "options"]);
@@ -54,6 +61,10 @@ export const gameRequestStatus = pgEnum("game_request_status", ["pending", "appr
 export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),
   houseName: text("house_name").notNull().default("The Game Palace"),
+  /** one-time "refresh complexity to BGG exact values" prompt has been used */
+  complexityRefreshed: boolean("complexity_refreshed").notNull().default(false),
+  /** weekly automatic BGG refresh (daily cron refreshes ~1/7 of synced games); OFF unless the admin turns it on */
+  bggWeeklyRefresh: boolean("bgg_weekly_refresh").notNull().default(false),
   timezone: text("timezone").notNull().default("America/New_York"),
   maxOccupancy: integer("max_occupancy").notNull().default(8),
   maxDogs: integer("max_dogs").notNull().default(2),
@@ -231,7 +242,7 @@ export const games = pgTable("games", {
   minPlayers: integer("min_players"),
   maxPlayers: integer("max_players"),
   playTimeMinutes: integer("play_time_minutes"),
-  complexity: integer("complexity"),
+  complexity: complexity("complexity"),
   tags: text("tags").array().notNull().default([]),
   description: text("description"),
   imageUrl: text("image_url"),
@@ -243,6 +254,28 @@ export const games = pgTable("games", {
   /** An expansion points at its base game; deleting the base just un-stacks it. */
   parentGameId: integer("parent_game_id").references((): AnyPgColumn => games.id, { onDelete: "set null" }),
   isExpansion: boolean("is_expansion").notNull().default(false),
+  yearPublished: integer("year_published"),
+  /** keep BGG-sourced fields in sync (refresh jobs only touch games with this on and a bggId) */
+  bggSync: boolean("bgg_sync").notNull().default(false),
+  /** registry keys (src/lib/bgg-fields.ts) the admin edited by hand: refresh never overwrites them */
+  bggLockedFields: text("bgg_locked_fields").array().notNull().default([]),
+  bggLastRefreshedAt: timestamp("bgg_last_refreshed_at", { withTimezone: true }),
+});
+
+export const bggRefreshRuns = pgTable("bgg_refresh_runs", {
+  id: serial("id").primaryKey(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  /** running | done | stopped (BGG busy / out of time) | failed */
+  status: text("status").notNull().default("running"),
+  trigger: text("trigger").notNull().default("manual"),
+  totalGames: integer("total_games").notNull().default(0),
+  processedGames: integer("processed_games").notNull().default(0),
+  updatedGames: integer("updated_games").notNull().default(0),
+  skippedLocked: integer("skipped_locked").notNull().default(0),
+  /** per-game diffs and per-field counts, see RunSummary in src/lib/bgg-refresh.ts */
+  changes: jsonb("changes").$type<unknown>(),
+  error: text("error"),
 });
 
 export const eventGames = pgTable(

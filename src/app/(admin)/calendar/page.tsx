@@ -6,8 +6,9 @@ import { dayKey, dayStarts, fmt, positionInDays, shiftDayKey } from "@/lib/time"
 import { fmtShort } from "@/lib/format";
 import { PageHeader } from "@/components/ui";
 import { expandEvents, occHref } from "@/lib/occurrences";
+import { FitDays } from "@/components/FitDays";
 
-const DAYS = 28;
+const DEFAULT_DAYS = 28;
 const COL = 52;
 const LABEL = 120;
 const LANE = 30;
@@ -40,10 +41,14 @@ function layout(
   return { bars, lanes: Math.max(1, laneEnds.length) };
 }
 
-export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ start?: string }> }) {
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ start?: string; days?: string }> }) {
   await requireAdminPage();
   await maybeSyncInBackground();
   const sp = await searchParams;
+  const reqDays = Number(sp.days);
+  const DAYS = Number.isInteger(reqDays) && reqDays >= 28 && reqDays <= 70 ? reqDays : DEFAULT_DAYS;
+  const STEP = Math.floor(DAYS / 7) * 7;
+  const dq = DAYS === DEFAULT_DAYS && !sp.days ? "" : `&days=${DAYS}`;
   const house = await loadHouse();
   const tz = house.settings.timezone;
   const todayKey = dayKey(new Date(), tz);
@@ -122,9 +127,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         subtitle={`${fmt(starts[0], tz, "MMM d")} – ${fmt(starts[DAYS - 1], tz, "MMM d, yyyy")}`}
         actions={
           <>
-            <Link className="btn btn-sm" href={`/calendar?start=${shiftDayKey(startKey, -DAYS)}`}>← Prev 4 weeks</Link>
-            <Link className="btn btn-sm" href="/calendar">Today</Link>
-            <Link className="btn btn-sm" href={`/calendar?start=${shiftDayKey(startKey, DAYS)}`}>Next 4 weeks →</Link>
+            <Link className="btn btn-sm" href={`/calendar?start=${shiftDayKey(startKey, -STEP)}${dq}`}>← Prev {STEP / 7} weeks</Link>
+            <Link className="btn btn-sm" href={`/calendar${dq ? `?${dq.slice(1)}` : ""}`}>Today</Link>
+            <Link className="btn btn-sm" href={`/calendar?start=${shiftDayKey(startKey, STEP)}${dq}`}>Next {STEP / 7} weeks →</Link>
           </>
         }
       />
@@ -135,6 +140,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         <span><i className="mr-1 inline-block h-3 w-5 align-middle" style={{ background: "repeating-linear-gradient(45deg, rgba(120,100,80,.35), rgba(120,100,80,.35) 4px, rgba(120,100,80,.12) 4px, rgba(120,100,80,.12) 8px)" }} />Away</span>
         <span><i className="mr-1 inline-block h-3 w-5 align-middle" style={{ background: "repeating-linear-gradient(45deg, rgba(176,48,42,.4), rgba(176,48,42,.4) 4px, rgba(176,48,42,.15) 4px, rgba(176,48,42,.15) 8px)" }} />Not hosting</span>
       </div>
+      <FitDays label={LABEL} col={COL} current={DAYS} />
       <div className="card overflow-x-auto" data-testid="timeline">
         <div style={{ width: LABEL + width, ["--col" as string]: `${COL}px` }}>
           {/* header */}

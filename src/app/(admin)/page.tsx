@@ -62,7 +62,7 @@ export default async function Dashboard() {
           <span aria-hidden>⚠️</span> {unresolvedErrors} unresolved error{unresolvedErrors === 1 ? "" : "s"}. Tap to review.
         </Link>
       )}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2 min-[1800px]:grid-cols-3">
         <Section title="Who's here now">
           {here.length === 0 ? (
             <Empty>Nobody is staying right now.</Empty>

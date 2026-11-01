@@ -8,7 +8,8 @@ import { getDb, schema } from "@/db";
 import { loadHouse } from "@/lib/data";
 import { resolveGameTarget } from "@/lib/expansions-data";
 import { warningsForRequest } from "@/lib/gamewarn";
-import { checkbox, idField, localDate, optInt, optStr, parseForm, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
+import { checkbox, idField, localDate, optDecimal, optInt, optStr, parseForm, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
+import { lockAfterEdit } from "@/lib/bgg-fields";
 import { dayKey } from "@/lib/time";
 import { saveUpload } from "@/lib/uploads";
 
@@ -21,11 +22,13 @@ const gameForm = z.object({
   minPlayers: optInt,
   maxPlayers: optInt,
   playTimeMinutes: optInt,
-  complexity: optInt.refine((v) => v == null || (v >= 1 && v <= 5), "Complexity is 1 to 5"),
+  complexity: optDecimal.refine((v) => v == null || (v >= 1 && v <= 5), "Complexity is 1 to 5").transform((v) => (v == null ? null : Math.round(v * 100) / 100)),
   tags: optStr,
   description: optStr,
   imageUrl: optStr,
   bggId: optInt,
+  yearPublished: optInt,
+  bggSync: checkbox,
   location: optStr,
   conditionNotes: optStr,
   available: checkbox,
@@ -71,9 +74,14 @@ export async function saveGame(_prev: ActionState, fd: FormData): Promise<Action
   };
   const db = await getDb();
   let gameId = id;
-  if (gameId) await db.update(schema.games).set(values).where(eq(schema.games.id, gameId));
-  else {
-    const [row] = await db.insert(schema.games).values(values).returning({ id: schema.games.id });
+  const synced = { bggSync: rest.bggSync && rest.bggId != null };
+  if (gameId) {
+    // a BGG-sourced field the admin just changed by hand becomes theirs: lock it so refreshes leave it alone
+    const before = (await db.select().from(schema.games).where(eq(schema.games.id, gameId)))[0];
+    const bggLockedFields = before ? lockAfterEdit(before, values) : [];
+    await db.update(schema.games).set({ ...values, ...synced, bggLockedFields }).where(eq(schema.games.id, gameId));
+  } else {
+    const [row] = await db.insert(schema.games).values({ ...values, ...synced }).returning({ id: schema.games.id });
     gameId = row.id;
   }
   refresh();

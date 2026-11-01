@@ -15,7 +15,7 @@ export default async function VisitorLayout({ children }: { children: React.Reac
   return (
     <>
       <VisitorNav houseName={settings.houseName} userName={user.name} unread={unread} isAdmin={user.role === "admin"} logout={logout} />
-      <main className="mx-auto w-full max-w-5xl px-4 pb-28 pt-5 lg:pb-10">
+      <main className="mx-auto w-full max-w-5xl px-4 min-[1400px]:max-w-6xl pb-28 pt-5 lg:pb-10">
         {devLoginEnabled() && <div className="mb-4"><DevBanner /></div>}
         {children}
       </main>

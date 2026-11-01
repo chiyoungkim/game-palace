@@ -18,7 +18,7 @@ export default async function BackupsPage() {
   const keyOk = !!process.env.BACKUP_ENCRYPTION_KEY;
   const latestOk = rows.find((r) => r.status === "ok");
   return (
-    <>
+    <div className="max-w-5xl">
       <PageHeader title="Backups" subtitle={<>Encrypted copies of everything in the database, made every day. <Link className="link" href="/settings">Back to settings</Link></>} />
       {!keyOk && (
         <div className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger" role="alert" data-testid="no-key">
@@ -59,6 +59,6 @@ export default async function BackupsPage() {
         </ol>
         <p className="mt-2 text-xs text-muted">To restore the original encrypted file from storage instead, use <code>--decrypt</code> and have <code>BACKUP_ENCRYPTION_KEY</code> set. Without that key encrypted backups cannot be read, so keep a copy of it in your password manager.</p>
       </Section>
-    </>
+    </div>
   );
 }

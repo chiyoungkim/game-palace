@@ -17,6 +17,12 @@ export const optInt = z.preprocess(
   z.number().int().nullable(),
 );
 
+/** Optional decimal (e.g. complexity 2.45); blank -> null. */
+export const optDecimal = z.preprocess(
+  (v) => (v == null || (typeof v === "string" && v.trim() === "") ? null : Number(v)),
+  z.number().finite().nullable(),
+);
+
 export const reqInt = (label: string, min = 0) =>
   z.preprocess(
     (v) => (v == null || v === "" ? NaN : Number(v)),

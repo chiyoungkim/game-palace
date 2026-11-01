@@ -34,7 +34,7 @@ describe("authorization audit (static)", () => {
       expect(src, p).toMatch(/await requireUserPage\(\)/);
       // visitor pages must never import the raw admin loaders
       expect(src, p).not.toMatch(/requireAdmin/);
-      expect(src, p).not.toMatch(/from "@\/app\/actions\/(stays|people|house|events|library|requests|guide|chores|import|polls|kitchen|private-notes|expansions|errors|backups|calendar)"/);
+      expect(src, p).not.toMatch(/from "@\/app\/actions\/(stays|people|house|events|library|requests|guide|chores|import|polls|kitchen|private-notes|expansions|errors|backups|calendar|bgg-refresh)"/);
     }
   });
   it("visitor API routes check the session themselves", () => {
@@ -157,6 +157,7 @@ describe("authorization (behavioural)", () => {
     const errs = await import("@/app/actions/errors");
     const backupsAct = await import("@/app/actions/backups");
     const calAct = await import("@/app/actions/calendar");
+    const bggAct = await import("@/app/actions/bgg-refresh");
     const calls: Promise<unknown>[] = [
       reqs.decideStayRequest(null, fd({ id: "1", decision: "approved" })),
       reqs.decideChangeRequest(null, fd({ id: "1", decision: "approved" })),
@@ -207,6 +208,10 @@ describe("authorization (behavioural)", () => {
       calAct.disconnectGoogleCalendar(),
       calAct.shareGoogleCalendar(null, fd({ email: "ada@example.com" })),
       calAct.setCalendarChores(null, fd({ includeChores: "on" })),
+      bggAct.refreshFromBgg(),
+      bggAct.getBggRefreshStatus(),
+      bggAct.setBggWeeklyRefresh(fd({ weekly: "on" })),
+      bggAct.resetToBgg("complexity", fd({ id: "1" })),
     ];
     const results = await Promise.allSettled(calls);
     results.forEach((r, i) => {

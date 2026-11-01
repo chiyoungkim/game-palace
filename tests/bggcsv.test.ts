@@ -15,14 +15,14 @@ describe("BGG collection CSV", () => {
     expect(error).toBeUndefined();
     expect(rows).toHaveLength(6);
     const wing = rows.find((r) => r.name === "Wingspan")!;
-    expect(wing).toMatchObject({ bggId: 266192, minPlayers: 1, maxPlayers: 5, playTimeMinutes: 70, complexity: 2, own: true, expansion: false });
+    expect(wing).toMatchObject({ bggId: 266192, minPlayers: 1, maxPlayers: 5, playTimeMinutes: 70, complexity: 2.44, own: true, expansion: false });
     expect(rows.find((r) => r.name.startsWith("Ticket"))!.name).toBe('Ticket to Ride, Europe "Special"');
   });
-  it("falls back to maxplaytime when playingtime is 0 and rounds avgweight to 1-5", () => {
+  it("falls back to maxplaytime when playingtime is 0 and keeps avgweight to two decimals (clamped 1-5)", () => {
     const g = parseCollection(csv).rows.find((r) => r.name === "Gloomhaven")!;
     expect(g.playTimeMinutes).toBe(120);
-    expect(g.complexity).toBe(4);
-    expect(parseCollection(csv).rows.find((r) => r.name === "Codenames")!.complexity).toBe(1);
+    expect(g.complexity).toBe(3.9);
+    expect(parseCollection(csv).rows.find((r) => r.name === "Codenames")!.complexity).toBe(1.27);
   });
   it("by default keeps only owned, non-expansion games", () => {
     const rows = filterRows(parseCollection(csv).rows, {}).map((r) => r.name);

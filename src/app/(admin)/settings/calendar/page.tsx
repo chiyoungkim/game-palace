@@ -38,7 +38,7 @@ export default async function CalendarSyncPage({ searchParams }: { searchParams:
   const shareable = admins.filter((a) => a.email && a.email.toLowerCase() !== (conn?.googleEmail ?? "").toLowerCase() && !conn?.sharedWith.includes(a.email.toLowerCase()));
   const https = /^https:\/\//i.test(appUrl());
   return (
-    <>
+    <div className="max-w-5xl">
       <PageHeader title="Google Calendar" subtitle={<>Two-way sync with a calendar called &quot;Game Palace&quot;. <Link className="link" href="/settings">Back to settings</Link></>} />
       {sp.connected && <p role="status" className="mb-4 rounded-xl border border-moss/30 bg-moss/10 px-4 py-3 text-sm text-moss" data-testid="connected-ok">Connected. The first sync is running; refresh in a moment.</p>}
       {sp.error && <p role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger" data-testid="connect-error">{ERRORS[sp.error] ?? "Something went wrong connecting to Google."}</p>}
@@ -120,6 +120,6 @@ export default async function CalendarSyncPage({ searchParams }: { searchParams:
           </Section>
         </>
       )}
-    </>
+    </div>
   );
 }

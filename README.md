@@ -255,3 +255,12 @@ missing players / time / weight / description / image without overwriting anythi
 3. Later: push notifications, photo sharing, shared shopping list for visits.
 4. (done) Email notifications, error alerts, encrypted backups, event polls and two-way Google Calendar sync.
 5. Phase 6: extras - house guide, stats, linking events to the Tally expense app by email.
+
+
+## Refresh from BoardGameGeek (per-field locks)
+
+- `src/lib/bgg-fields.ts` is the single registry of BGG-sourced fields (name, year, players, play time, complexity, description, image, expansion flag, base game). Adding a field later is one column plus one registry entry.
+- Saving the game form with one of those fields changed locks it (lock icon, "Reset to BGG" on the form). Refresh and "Fill details" never write a locked field. Games have a "Keep in sync with BGG" switch.
+- Game library > "Refresh from BGG" runs in the background (batches of 20 ids, about 1.1s apart, fresh data), with progress and a per-game diff of the last run. BGG answering 202/429 twice stops the run with a clear status and an error alert.
+- Settings > BoardGameGeek > "Weekly automatic BGG refresh" is OFF by default; when on, the daily cron refreshes about 1/7 of synced games per day.
+- `BGG_API_BASE` is a test-only override for the BGG URL; never set it in production.

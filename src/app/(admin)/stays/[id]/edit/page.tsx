@@ -11,9 +11,9 @@ export default async function EditStay({ params }: { params: Promise<{ id: strin
   const stay = house.stays.find((s) => s.id === Number(id));
   if (!stay) notFound();
   return (
-    <>
+    <div className="max-w-3xl">
       <PageHeader title="Edit stay" subtitle="Changes re-sync the cleaning schedule if the stay is approved." />
       <StayForm house={house} stay={stay} />
-    </>
+    </div>
   );
 }

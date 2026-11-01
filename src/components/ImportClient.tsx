@@ -61,7 +61,7 @@ function CsvImport() {
                     </td>
                     <td className="p-2">{r.minPlayers ? `${r.minPlayers}${r.maxPlayers && r.maxPlayers !== r.minPlayers ? `-${r.maxPlayers}` : ""}` : "—"}</td>
                     <td className="p-2">{r.playTimeMinutes ? `${r.playTimeMinutes} min` : "—"}</td>
-                    <td className="p-2">{r.complexity ? `${r.complexity}/5` : "—"}</td>
+                    <td className="p-2">{r.complexity ? `${(Math.round(r.complexity * 10) / 10).toFixed(1)}/5` : "—"}</td>
                   </tr>
                 ))}
               </tbody>

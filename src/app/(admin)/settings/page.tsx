@@ -1,6 +1,7 @@
 import { requireAdminPage } from "@/lib/authz";
 import { headers } from "next/headers";
 import { setIncludeChoresInCalendar } from "@/app/actions/chores";
+import { setBggWeeklyRefresh } from "@/app/actions/bgg-refresh";
 import { regenerateIcsToken, saveSettings } from "@/app/actions/house";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import Link from "next/link";
@@ -15,7 +16,7 @@ export default async function SettingsPage() {
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const url = `${proto}://${host}/api/calendar/${s.icsToken}`;
   return (
-    <>
+    <div className="max-w-5xl">
       <PageHeader title="Settings" />
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="House">
@@ -53,6 +54,18 @@ export default async function SettingsPage() {
             <li><Link className="link" href="/settings/calendar">Google Calendar</Link> <span className="text-muted">: two-way sync with a &quot;Game Palace&quot; calendar</span></li>
           </ul>
         </Section>
+        <Section title="BoardGameGeek">
+          <p className="mb-2 text-sm text-muted">
+            Refresh from BGG (on the Game library page) updates games you have linked to BoardGameGeek. Turn this on to also do it automatically in the background.
+          </p>
+          <form action={setBggWeeklyRefresh} className="flex flex-wrap items-center gap-3">
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" name="weekly" defaultChecked={s.bggWeeklyRefresh} className="size-4 accent-brand" data-testid="bgg-weekly" /> Weekly automatic BGG refresh
+            </label>
+            <button className="btn btn-sm">Save</button>
+          </form>
+          <p className="mt-2 text-xs text-muted">Off by default. When on, the daily job refreshes about a seventh of your synced games each day, so each one is updated weekly. Needs BGG_API_TOKEN.</p>
+        </Section>
         <Section title="Calendar feed (ICS)">
           <p className="mb-2 text-sm text-muted">
             Subscribe in Google Calendar via “Other calendars → From URL”. It lists approved stays, confirmed events, away blocks and open cleaning tasks.
@@ -70,6 +83,6 @@ export default async function SettingsPage() {
           </form>
         </Section>
       </div>
-    </>
+    </div>
   );
 }

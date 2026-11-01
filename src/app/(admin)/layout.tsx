@@ -16,8 +16,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <>
       <Nav houseName={settings.houseName} logout={logout} userName={user.name} pending={pending} unread={unread} />
-      <main className="mx-auto w-full max-w-6xl px-4 py-5 md:ml-60 md:w-auto md:max-w-none md:px-8 md:py-8 lg:px-10">
-        <div className="mx-auto max-w-6xl">
+      <main className="w-full px-4 py-5 md:ml-60 md:w-auto md:px-8 md:py-8 lg:px-10">
+        <div>
           {devLoginEnabled() && <div className="mb-4"><DevBanner /></div>}
           {children}
         </div>

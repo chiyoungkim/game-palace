@@ -82,10 +82,14 @@ export function Warnings({ warnings, className = "" }: { warnings: Warning<strin
   );
 }
 
-export function Field({ label, children, hint, className = "" }: { label: string; children: ReactNode; hint?: string; className?: string }) {
+export function Field({ label, children, hint, className = "", extra }: { label: string; children: ReactNode; hint?: string; className?: string; /** sits beside the label, outside it (for buttons) */ extra?: ReactNode }) {
   return (
     <div className={className}>
-      <label className="label">{label}</label>
+      {extra ? (
+        <div className="flex flex-wrap items-baseline gap-x-2"><label className="label">{label}</label>{extra}</div>
+      ) : (
+        <label className="label">{label}</label>
+      )}
       {children}
       {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
     </div>

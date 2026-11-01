@@ -76,7 +76,7 @@ export function parseCollection(text: string): { rows: CollectionRow[]; error?: 
       minPlayers: int(get(r, "minplayers")),
       maxPlayers: int(get(r, "maxplayers")),
       playTimeMinutes: int(get(r, "playingtime")) ?? int(get(r, "maxplaytime")) ?? int(get(r, "minplaytime")),
-      complexity: weight == null ? null : Math.min(5, Math.max(1, Math.round(weight))),
+      complexity: weight == null ? null : Math.round(Math.min(5, Math.max(1, weight)) * 100) / 100,
       own: col("own") < 0 ? true : (get(r, "own") ?? "").trim() === "1",
       expansion: type.includes("expansion"),
     });

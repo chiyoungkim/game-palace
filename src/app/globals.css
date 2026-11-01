@@ -45,14 +45,17 @@ h1, h2, .font-display { font-family: var(--font-display); }
 
 /* ---------- Bookshelf ---------- */
 .shelf-wrap {
+  --box: clamp(100px, 4.4vw + 82px, 200px);
+  --u: calc(var(--box) / 20);
   background: linear-gradient(#3b2415, #2c1a0f);
-  padding: 14px 14px 0;
+  /* top room so fanned expansions stay inside the frame and their labels are fully visible */
+  padding: calc(14px + var(--box) * 0.42) 14px 0;
   border-radius: 14px;
   box-shadow: inset 0 0 0 4px #5a3a22, inset 0 6px 18px rgba(0,0,0,.45);
 }
 .shelf-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--box) + 16px), 1fr));
   background: linear-gradient(#24160c, #33200f);
 }
 .shelf-cell {
@@ -60,7 +63,7 @@ h1, h2, .font-display { font-family: var(--font-display); }
   align-items: flex-end;
   justify-content: center;
   padding: 18px 8px 0;
-  min-height: 190px;
+  min-height: calc(var(--box) * 1.34 + 56px);
   border-bottom: 16px solid #8a5a35;
   background: linear-gradient(#24160c 0%, #3a2413 100%);
   box-shadow: inset 0 -3px 0 #a87445, 0 3px 6px rgba(0,0,0,.35);
@@ -69,7 +72,7 @@ h1, h2, .font-display { font-family: var(--font-display); }
 .shelf-cell:nth-child(odd) { background: linear-gradient(#271809 0%, #3d2615 100%); }
 .game-box {
   width: 100%;
-  max-width: 104px;
+  max-width: var(--box);
   aspect-ratio: 3 / 4;
   border-radius: 3px;
   position: relative;
@@ -80,12 +83,12 @@ h1, h2, .font-display { font-family: var(--font-display); }
   display: block;
 }
 a:hover > .game-box, a:focus-visible > .game-box { transform: translateY(-8px) rotate(-1.5deg); }
-.game-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.game-box img { width: 100%; height: 100%; object-fit: contain; display: block; background: #1b1209; }
 .game-box .spine {
   position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between;
   padding: 8px 8px 10px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.45);
 }
-.game-box .spine b { font-family: var(--font-display); font-size: 15px; line-height: 1.1; letter-spacing: .01em; overflow-wrap: anywhere; }
+.game-box .spine b { font-family: var(--font-display); font-size: clamp(15px, calc(var(--box) / 7), 26px); line-height: 1.1; letter-spacing: .01em; overflow-wrap: anywhere; }
 .game-box .spine small { font-size: 10px; opacity: .85; text-transform: uppercase; letter-spacing: .06em; }
 .game-box::before {
   content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: rgba(0,0,0,.22); z-index: 2;
@@ -104,8 +107,56 @@ a:hover > .game-box, a:focus-visible > .game-box { transform: translateY(-8px) r
 .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 
 /* ---------- Expansion stacks ---------- */
-.shelf-stack { position: relative; width: calc(100% - 16px); max-width: 92px; transform: translateX(-8px); }
+.shelf-stack { --fan: 0; --shift: 0px; position: relative; /* reserve the stacked boxes' footprint (5u) so a stack never pokes past its cell, even in the first/last column */ width: calc(100% - 16px - var(--u) * 5); max-width: calc(var(--box) - 12px); transform: translateX(calc(var(--u) * -2.5)); }
 .shelf-stack > .game-box { max-width: none; position: relative; z-index: 5; }
-.stack-back { position: absolute; z-index: calc(4 - var(--i)); aspect-ratio: 3 / 4; border-radius: 3px; box-shadow: 2px -1px 0 rgba(0,0,0,.3), inset 0 0 0 1px rgba(255,255,255,.2); overflow: hidden; }
-.stack-back img { width: 100%; height: 100%; object-fit: cover; }
+.stack-fan { position: absolute; inset: 0; z-index: 4; pointer-events: none; transform: translateX(calc(var(--fan) * var(--shift))); transition: transform .3s cubic-bezier(.34, 1.4, .64, 1); }
+.stack-back {
+  --c: calc(var(--i) - (var(--n) - 1) / 2);
+  position: absolute; z-index: calc(4 - var(--i) + var(--fan) * (2 * var(--i) - 3));
+  top: calc((var(--i) + 1) * var(--u) * -1); right: calc((var(--i) + 1) * var(--u) * -1); width: calc(96% - var(--i) * 3%);
+  aspect-ratio: 3 / 4; border-radius: 3px; overflow: hidden;
+  box-shadow: 2px -1px 0 rgba(0,0,0,.3), inset 0 0 0 1px rgba(255,255,255,.2);
+  transform-origin: 50% 100%;
+  transform: translate(calc(var(--fan) * (var(--i) + 1) * var(--u) * -1), calc(var(--fan) * ((var(--i) + 1) * var(--u) - var(--u) * 2.4))) rotate(calc(var(--fan) * var(--c) * 11deg));
+  opacity: calc(1 - (1 - var(--fan)) * clamp(0, var(--i) - 2, 1));
+  transition: transform .3s cubic-bezier(.34, 1.56, .64, 1) calc(var(--i) * 40ms), opacity .2s ease calc(var(--i) * 40ms);
+}
+.stack-back img { width: 100%; height: 100%; object-fit: contain; background: #1b1209; }
+.stack-label {
+  position: absolute; left: 3px; top: 4px; max-height: calc(100% - 8px); padding: 3px 1px; overflow: hidden; border-radius: 3px;
+  writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; text-overflow: ellipsis;
+  font-size: clamp(10px, calc(var(--box) / 10), 15px); font-weight: 700; line-height: 1.1; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.7); background: rgba(0,0,0,.4);
+  opacity: var(--fan); transition: opacity .2s ease calc(var(--i) * 40ms + 80ms);
+}
+.stack-back[data-side="r"] .stack-label { left: auto; right: 3px; transform: none; }
+.stack-names { display: none; position: absolute; z-index: 30; bottom: calc(100% + 8px); left: 50%; translate: -50% 0; flex-direction: column; gap: 1px; width: max-content; max-width: 150px; padding: 4px 8px; border-radius: 6px; background: #2c1a0f; color: #fff; font-size: 11px; box-shadow: 0 2px 8px rgba(0,0,0,.5); opacity: var(--fan); pointer-events: none; }
+.shelf-wrap { overflow-x: clip; }
+/* game detail: sticky right column on wide screens, slide-up sheet on phones */
+.game-sheet { position: fixed; z-index: 45; left: 0; right: 0; bottom: 0; max-height: 52vh; overflow: auto; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.3); animation: sheet-up .28s cubic-bezier(.2, .8, .3, 1); }
+.game-sheet-visitor { bottom: 4.25rem; }
+@keyframes sheet-up { from { transform: translateY(40%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (min-width: 1024px) {
+  .game-sheet, .game-sheet-visitor { position: sticky; top: 1rem; bottom: auto; z-index: 1; max-height: calc(100vh - 2rem); border-radius: 12px; box-shadow: none; animation: none; }
+}
+@media (prefers-reduced-motion: reduce) { .game-sheet { animation: none; } }
+.game-split { display: grid; gap: 1rem; }
+@media (min-width: 1024px) { .game-split[data-has-panel] { grid-template-columns: minmax(0, 1fr) clamp(380px, 22vw, 440px); align-items: start; } .game-split[data-has-panel] > .game-main { order: 1; } .game-split[data-has-panel] > aside { order: 2; } }
+.game-split[data-has-panel] { padding-bottom: 54vh; }
+@media (min-width: 1024px) { .game-split[data-has-panel] { padding-bottom: 0; } }
+.shelf-cell:hover, .shelf-cell:focus-within, .shelf-cell:has(.shelf-stack[data-selected]) { z-index: 20; }
+.shelf-stack > .game-box { transition: transform .25s cubic-bezier(.34, 1.4, .64, 1), box-shadow .25s ease; }
+@media (hover: hover) and (pointer: fine) {
+  a:hover > .shelf-stack, a:focus-visible > .shelf-stack { --fan: 1; }
+  a:hover > .shelf-stack > .game-box, a:focus-visible > .shelf-stack > .game-box { transform: translateY(-6px) scale(1.03); box-shadow: 4px 8px 14px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.15); }
+}
+@media (hover: none), (pointer: coarse) {
+  .shelf-stack[data-selected] { --fan: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stack-fan, .stack-back, .stack-label, .shelf-stack > .game-box { transition: none !important; }
+  .stack-fan { transform: none; }
+  .stack-back { transform: none; opacity: calc(1 - clamp(0, var(--i) - 2, 1)); }
+  .stack-label { display: none; }
+  .stack-names { display: flex; }
+}
 .stack-badge { position: absolute; z-index: 10; right: -8px; bottom: 22px; min-width: 24px; padding: 1px 6px; border-radius: 999px; background: #b4532a; color: #fff; font-size: 11px; font-weight: 700; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.5); }

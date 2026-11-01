@@ -17,7 +17,7 @@ async function main() {
   }
   if (force) {
     await db.execute(
-      sql`TRUNCATE calendar_sync_log, calendar_outbox, calendar_event_links, calendar_connections, poll_votes, poll_invitees, poll_options, polls, app_errors, backups, grocery_items, grocery_lists, meal_plan_entries, recipes, guest_favorites, house_guide_sections, notifications, request_comments, event_rsvps, user_actions, game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
+      sql`TRUNCATE bgg_refresh_runs, calendar_sync_log, calendar_outbox, calendar_event_links, calendar_connections, poll_votes, poll_invitees, poll_options, polls, app_errors, backups, grocery_items, grocery_lists, meal_plan_entries, recipes, guest_favorites, house_guide_sections, notifications, request_comments, event_rsvps, user_actions, game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
     );
   }
 
@@ -72,8 +72,8 @@ async function main() {
   const [wingspan, catan, codenames, pandemic, ttr, azul, dominion, cascadia, commander, mariokart] = await db
     .insert(schema.games)
     .values([
-      { name: "Wingspan", kind: "board", minPlayers: 1, maxPlayers: 5, playTimeMinutes: 70, complexity: 3, tags: ["engine-building", "relaxing", "solo"], description: "Attract birds to your wildlife preserve. Gorgeous and calm.", location: "Living room, shelf 1" },
-      { name: "Catan", kind: "board", minPlayers: 3, maxPlayers: 4, playTimeMinutes: 90, complexity: 2, tags: ["trading", "classic"], description: "Trade, build and settle the island.", location: "Living room, shelf 1" },
+      { name: "Wingspan", kind: "board", minPlayers: 1, maxPlayers: 5, playTimeMinutes: 70, complexity: 2.44, tags: ["engine-building", "relaxing", "solo"], description: "Attract birds to your wildlife preserve. Gorgeous and calm.", location: "Living room, shelf 1" },
+      { name: "Catan", kind: "board", minPlayers: 3, maxPlayers: 4, playTimeMinutes: 90, complexity: 2.32, tags: ["trading", "classic"], description: "Trade, build and settle the island.", location: "Living room, shelf 1" },
       { name: "Codenames", kind: "board", minPlayers: 4, maxPlayers: 8, playTimeMinutes: 20, complexity: 1, tags: ["party", "teams", "word"], description: "Two rival spymasters, one grid of words.", location: "Living room, shelf 2" },
       { name: "Pandemic", kind: "board", minPlayers: 2, maxPlayers: 4, playTimeMinutes: 45, complexity: 3, tags: ["co-op", "strategy"], description: "Race to cure four diseases together.", location: "Living room, shelf 2" },
       { name: "Ticket to Ride", kind: "board", minPlayers: 2, maxPlayers: 5, playTimeMinutes: 60, complexity: 2, tags: ["family", "route-building"], location: "Living room, shelf 2" },

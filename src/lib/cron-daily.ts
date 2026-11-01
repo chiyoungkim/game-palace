@@ -3,6 +3,7 @@ import { getDb, schema } from "@/db";
 import { loadChores } from "./chores-data";
 import { ensureSettings } from "./data";
 import { dailyBackupJob } from "./backup";
+import { dailyBggJob } from "./bgg-refresh";
 import { dailyCalendarJob } from "./gcal-sync";
 import { errorsLast24h, runJob } from "./errors";
 import { notifyAdmins, notifyUser } from "./notify";
@@ -34,6 +35,7 @@ export async function runDaily(now: Date = new Date()): Promise<DailyResult> {
   await track("backup", () => dailyBackupJob(now), "backup");
   await track("polls", () => runPollsDaily(now));
   await track("calendar", () => dailyCalendarJob(now), "sync");
+  await track("bgg", () => dailyBggJob(now), "sync");
   for (const extra of DAILY_JOBS) await track(extra.name, () => extra.run(now));
   return { reminders, digests, jobs };
 }

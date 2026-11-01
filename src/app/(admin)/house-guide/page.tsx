@@ -19,7 +19,7 @@ export default async function HouseGuideAdmin() {
   const db = await getDb();
   const rows = await db.select().from(schema.houseGuideSections).orderBy(asc(schema.houseGuideSections.sortOrder), asc(schema.houseGuideSections.id));
   return (
-    <>
+    <div className="max-w-4xl">
       <PageHeader title="House guide" subtitle="Wi-Fi, door code, parking, rules, trash day. Guests read this at /guide. Markdown: **bold**, - lists, [links](https://…)." />
       <div className="space-y-4">
         {rows.map((r, i) => (
@@ -57,6 +57,6 @@ export default async function HouseGuideAdmin() {
           </ActionForm>
         </Section>
       </div>
-    </>
+    </div>
   );
 }

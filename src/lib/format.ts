@@ -1,5 +1,8 @@
 import { fmt } from "./time";
 
+/** Complexity shown with one decimal: 2.45 -> "2.5" (weights are 1-5). */
+export const fmtComplexity = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
+
 export function fmtRange(a: Date, b: Date, tz: string): string {
   const sameYear = fmt(a, tz, "yyyy") === fmt(b, tz, "yyyy");
   return `${fmt(a, tz, sameYear ? "EEE MMM d, h:mm a" : "EEE MMM d yyyy, h:mm a")} → ${fmt(b, tz, "EEE MMM d, h:mm a")}`;
