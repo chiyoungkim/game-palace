@@ -160,3 +160,11 @@ a:hover > .game-box, a:focus-visible > .game-box { transform: translateY(-8px) r
   .stack-back { transform: translate(calc((1 - var(--fan)) * (var(--i) + 1) * var(--u) * .9 + var(--fan) * var(--dir) * (var(--i) + 1) * var(--step)), calc((1 - var(--fan)) * (var(--i) + 1) * var(--u) * -1)); }
 }
 .stack-badge { position: absolute; z-index: 10; right: -8px; bottom: 22px; min-width: 24px; padding: 1px 6px; border-radius: 999px; background: #b4532a; color: #fff; font-size: 11px; font-weight: 700; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+
+/* GPP toast: a short rise-and-fade; nothing moves for people who prefer reduced motion */
+@keyframes gpp-pop { 0% { opacity: 0; transform: translate(-50%, 8px); } 15% { opacity: 1; transform: translate(-50%, 0); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -6px); } }
+.gpp-pop { animation: gpp-pop 2.2s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) { .gpp-pop { animation: none; } }
+
+/* Read-only admin preview of the guest portal: everything that would write is disabled */
+.preview-readonly :disabled { opacity: 0.55; cursor: not-allowed; }

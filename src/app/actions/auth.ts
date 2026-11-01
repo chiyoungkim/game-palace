@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb, schema } from "@/db";
-import { SESSION_COOKIE, cookieOptions, devLoginEnabled, signSession } from "@/lib/auth";
+import { PREVIEW_COOKIE, SESSION_COOKIE, cookieOptions, devLoginEnabled, signSession } from "@/lib/auth";
 import { effectiveAccount, adminEmailsFromEnv } from "@/lib/roles";
 
 /** Dev-only sign-in as a seeded user. Refuses unless DEV_LOGIN=1 and not running on Vercel. */
@@ -22,6 +22,8 @@ export async function devLogin(fd: FormData) {
 }
 
 export async function logout() {
-  (await cookies()).delete(SESSION_COOKIE);
+  const jar = await cookies();
+  jar.delete(SESSION_COOKIE);
+  jar.delete(PREVIEW_COOKIE);
   redirect("/login");
 }

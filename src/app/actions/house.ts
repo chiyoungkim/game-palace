@@ -6,6 +6,10 @@ import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { ensureSettings, newToken } from "@/lib/data";
 import { checkbox, idField, localDateTime, optStr, parseForm, reqInt, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
+import { getCurrentUser } from "@/lib/authz";
+import { cleaningPoints } from "@/lib/gpp";
+import { TICK_AS_COOKIE, earn, isOptedIn, resolveCredit, reverseSource } from "@/lib/gpp-data";
+import { cookies } from "next/headers";
 import { syncCleaning } from "@/lib/sync";
 import { calendarTouched } from "@/lib/gcal-sync";
 import { parseLocalInput } from "@/lib/time";
@@ -184,13 +188,23 @@ export async function toggleChecklist(fd: FormData) {
 
 export async function setTaskStatus(fd: FormData) {
   await requireAdmin();
-  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), status: z.enum(["todo", "done", "skipped"]) }), fd);
+  const me = await getCurrentUser();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), status: z.enum(["todo", "done", "skipped"]), credit: optStr }), fd);
   if (!parsed.ok) return;
+  const id = parsed.data.id as number;
   const db = await getDb();
+  const before = (await db.select().from(schema.cleaningTasks).where(eq(schema.cleaningTasks.id, id)))[0];
+  if (!before) return;
+  const status = parsed.data.status;
+  const creditTo = resolveCredit(parsed.data.credit, (await cookies()).get(TICK_AS_COOKIE)?.value, me?.id ?? null);
+  const creditedUserId = status === "done" && before.status !== "done" && (await isOptedIn(creditTo)) ? creditTo : null;
+  const points = status === "done" && before.status !== "done" ? cleaningPoints(await ensureSettings(), before.kind) : null;
+  if (before.status === "done" && status !== "done") await reverseSource("cleaning_task", id, me?.id ?? null, "Task reopened");
   await db
     .update(schema.cleaningTasks)
-    .set({ status: parsed.data.status, doneAt: parsed.data.status === "todo" ? null : new Date() })
-    .where(eq(schema.cleaningTasks.id, parsed.data.id as number));
+    .set({ status, doneAt: status === "todo" ? null : new Date(), ...(status === "done" && before.status !== "done" ? { creditedUserId, pointsAwarded: points } : {}), ...(status !== "done" ? { creditedUserId: null, pointsAwarded: null } : {}) })
+    .where(eq(schema.cleaningTasks.id, id));
+  if (points && creditedUserId) await earn({ userId: creditedUserId, points, sourceType: "cleaning_task", sourceId: id, createdById: me?.id ?? null });
   refresh();
 }
 

@@ -11,6 +11,7 @@ import {
   date,
   numeric,
   primaryKey,
+  index,
   unique,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -65,6 +66,13 @@ export const settings = pgTable("settings", {
   complexityRefreshed: boolean("complexity_refreshed").notNull().default(false),
   /** weekly automatic BGG refresh (daily cron refreshes ~1/7 of synced games); OFF unless the admin turns it on */
   bggWeeklyRefresh: boolean("bgg_weekly_refresh").notNull().default(false),
+  /** GPP: per_item (each checklist item; a chore with none counts as one) or per_chore. Changing it affects future completions only. */
+  pointsMode: text("points_mode").notNull().default("per_item"),
+  defaultPoints: integer("default_points").notNull().default(10),
+  gppAllowNegative: boolean("gpp_allow_negative").notNull().default(false),
+  /** per cleaning-task-kind point overrides, e.g. { turnover: 25 } */
+  gppCleaningPoints: jsonb("gpp_cleaning_points").$type<Record<string, number>>(),
+  gppRewards: jsonb("gpp_rewards").$type<{ id: string; name: string; cost: number }[]>().notNull().default([]),
   /** editable checklists for generated cleaning tasks; null = built-in defaults */
   turnoverChecklist: jsonb("turnover_checklist").$type<string[] | null>(),
   preArrivalChecklist: jsonb("pre_arrival_checklist").$type<string[] | null>(),
@@ -111,6 +119,8 @@ export const users = pgTable("users", {
   /** secret for the personal ICS feed (generated on first visit to /profile) */
   calendarToken: text("calendar_token").unique(),
   calendarIncludePublicEvents: boolean("calendar_include_public_events").notNull().default(false),
+  /** opted in to Game Palace Points (GPP). Admin-managed; hidden entirely for everyone else. */
+  gppEnabled: boolean("gpp_enabled").notNull().default(false),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
@@ -331,6 +341,32 @@ export const cleaningTasks = pgTable("cleaning_tasks", {
   autoKey: text("auto_key"),
   checklist: jsonb("checklist").$type<string[]>().notNull().default([]),
   checklistDone: jsonb("checklist_done").$type<number[]>().notNull().default([]),
+  creditedUserId: integer("credited_user_id").references(() => users.id, { onDelete: "set null" }),
+  pointsAwarded: integer("points_awarded"),
+});
+
+/** Game Palace Points ledger. Never edited: a correction is a new row (reversal). Balance = sum of delta. */
+export const gppLedger = pgTable("gpp_ledger", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  /** + earn / - spend / +- adjust */
+  delta: integer("delta").notNull(),
+  kind: text("kind").$type<"earn" | "spend" | "adjust" | "reversal">().notNull(),
+  sourceType: text("source_type").$type<"chore_completion" | "checklist_item" | "cleaning_task" | "manual">().notNull(),
+  sourceId: integer("source_id"),
+  /** for a reversal: the ledger row it undoes */
+  reversalOf: integer("reversal_of"),
+  note: text("note"),
+  createdById: integer("created_by_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: ts("created_at").notNull().defaultNow(),
+}, (t) => [index("gpp_ledger_user_idx").on(t.userId)]);
+
+/** Who previewed the guest portal as whom (admin-only, read-only previews). */
+export const previewLog = pgTable("preview_log", {
+  id: serial("id").primaryKey(),
+  adminId: integer("admin_id").references(() => users.id, { onDelete: "set null" }),
+  targetUserId: integer("target_user_id").references(() => users.id, { onDelete: "set null" }),
+  startedAt: ts("started_at").notNull().defaultNow(),
 });
 
 export const supplyItems = pgTable("supply_items", {
@@ -382,6 +418,9 @@ export const chores = pgTable("chores", {
   /** months (1-12) in which the chore applies; empty = all year */
   activeMonths: integer("active_months").array().notNull().default([]),
   estimatedMinutes: integer("estimated_minutes"),
+  /** GPP overrides: points for the whole chore (per_chore mode) / per checklist item (per_item mode); null = the default */
+  points: integer("points"),
+  pointsPerItem: integer("points_per_item"),
   avoidWhenGuests: boolean("avoid_when_guests").notNull().default(false),
   active: boolean("active").notNull().default(true),
   notes: text("notes"),
@@ -401,6 +440,8 @@ export const choreChecklistProgress = pgTable(
     itemId: text("item_id").notNull(),
     doneAt: ts("done_at").notNull().defaultNow(),
     doneById: integer("done_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** who the tick's points went to (the person who ticked, or "Ticking as"); null = no one / paid by Done / before GPP */
+    creditedUserId: integer("credited_user_id").references(() => users.id, { onDelete: "set null" }),
   },
   (t) => [unique().on(t.choreId, t.occurrenceKey, t.itemId)],
 );
@@ -414,6 +455,9 @@ export const choreCompletions = pgTable("chore_completions", {
   cost: numeric("cost", { precision: 10, scale: 2 }),
   /** "Skip this time": counts as handled for scheduling but not as work done or cost. */
   skipped: boolean("skipped").notNull().default(false),
+  /** who the points went to (null = no one) and how many this completion was worth when it was done */
+  creditedUserId: integer("credited_user_id").references(() => users.id, { onDelete: "set null" }),
+  pointsAwarded: integer("points_awarded"),
   /** The scheduled day (yyyy-MM-dd) this completion satisfies; lets you finish a chore early. */
   forDate: date("for_date"),
 });

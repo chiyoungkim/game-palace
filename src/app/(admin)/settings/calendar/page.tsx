@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SettingsTabs } from "@/components/SettingsTabs";
 import { and, desc, eq } from "drizzle-orm";
 import { disconnectGoogleCalendar, setCalendarChores, shareGoogleCalendar, syncCalendarNow } from "@/app/actions/calendar";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
@@ -40,6 +41,7 @@ export default async function CalendarSyncPage({ searchParams }: { searchParams:
   return (
     <div className="max-w-5xl">
       <PageHeader title="Google Calendar" subtitle={<>Two-way sync with a calendar called &quot;Game Palace&quot;. <Link className="link" href="/settings">Back to settings</Link></>} />
+      <SettingsTabs current="calendar" />
       {sp.connected && <p role="status" className="mb-4 rounded-xl border border-moss/30 bg-moss/10 px-4 py-3 text-sm text-moss" data-testid="connected-ok">Connected. The first sync is running; refresh in a moment.</p>}
       {sp.error && <p role="alert" className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger" data-testid="connect-error">{ERRORS[sp.error] ?? "Something went wrong connecting to Google."}</p>}
       {!configured && (

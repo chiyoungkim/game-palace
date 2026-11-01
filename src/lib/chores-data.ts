@@ -2,6 +2,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { guestConflict, nextDue, type Due, type DueState } from "./chores";
 import { ensureSettings } from "./data";
+import { cleaningPoints, donePoints } from "./gpp";
 import { dayKey, shiftDayKey } from "./time";
 
 export type ChoreRow = typeof schema.chores.$inferSelect;
@@ -26,6 +27,11 @@ export interface TodoItem {
   urgent: boolean;
   checklist: { id: string; text: string; spaceId?: number | null }[];
   doneIds: string[];
+  /** guest-generated cleaning items: label ("Guest turnover") and the guest the task is for */
+  /** GPP this Done is worth right now (0 when nobody would be credited does not matter: the form decides) */
+  points: number;
+  tag?: string | null;
+  guestName?: string | null;
 }
 
 export interface ChoreState {
@@ -40,7 +46,7 @@ export async function loadChores(now: Date = new Date()) {
   const db = await getDb();
   const settings = await ensureSettings();
   const tz = settings.timezone;
-  const [chores, completions, stays, tasks, rooms, users, progress] = await Promise.all([
+  const [chores, completions, stays, tasks, rooms, users, progress, doneTasks, itemLedger] = await Promise.all([
     db.select().from(schema.chores).orderBy(asc(schema.chores.title)),
     db.select().from(schema.choreCompletions).orderBy(desc(schema.choreCompletions.doneAt)),
     db.select().from(schema.stays).where(eq(schema.stays.status, "approved")),
@@ -48,7 +54,11 @@ export async function loadChores(now: Date = new Date()) {
     db.select().from(schema.rooms),
     db.select().from(schema.users).orderBy(asc(schema.users.name)),
     db.select().from(schema.choreChecklistProgress),
+    db.select().from(schema.cleaningTasks).where(eq(schema.cleaningTasks.status, "done")).orderBy(desc(schema.cleaningTasks.doneAt)),
+    db.select().from(schema.gppLedger).where(eq(schema.gppLedger.sourceType, "checklist_item")),
   ]);
+  const userName = new Map(users.map((u) => [u.id, u.name]));
+  const guestOfStay = new Map(stays.map((st) => [st.id, userName.get(st.guestId) ?? null]));
   // Only guests staying in the house matter for "avoid when guests"; external rooms are elsewhere.
   const externalRoomIds = new Set(rooms.filter((r) => r.kind === "external").map((r) => r.id));
   const houseStays = stays.filter((s) => s.roomId == null || !externalRoomIds.has(s.roomId));
@@ -72,6 +82,7 @@ export async function loadChores(now: Date = new Date()) {
       minutes: s.chore.estimatedMinutes, assigneeId: s.chore.assigneeUserId, dueDay: s.due.dueDay, group: groupOf(s.due.state), overdueDays: s.due.overdueDays,
       conflict: s.conflict, canSkip: s.chore.scheduleType === "fixed", category: s.chore.category, urgent: false,
       checklist: s.chore.checklist, doneIds: progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay).map((p) => p.itemId),
+      points: donePoints(settings, { points: s.chore.points, pointsPerItem: s.chore.pointsPerItem, checklistLength: s.chore.checklist.length }, progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay && s.chore.checklist.some((c) => c.id === p.itemId)).length),
     });
   }
   for (const t of tasks) {
@@ -80,12 +91,14 @@ export async function loadChores(now: Date = new Date()) {
     items.push({
       key: `task-${t.id}`, kind: "cleaning", id: t.id, title: t.title, area: t.roomId ? (roomName.get(t.roomId) ?? null) : null, minutes: null, assigneeId: null,
       dueDay: day, group: day < today ? "overdue" : day === today ? "today" : "week", overdueDays: day < today ? Math.round((Date.parse(today) - Date.parse(day)) / 86400_000) : 0,
-      conflict: null, canSkip: false, category: "guest cleaning", urgent: t.urgent, checklist: [], doneIds: [],
+      conflict: null, canSkip: false, category: "guest cleaning", urgent: t.urgent, checklist: [], doneIds: [], points: cleaningPoints(settings, t.kind),
+      tag: CLEANING_TAG[t.kind] ?? "Guest cleaning", guestName: t.stayId ? (guestOfStay.get(t.stayId) ?? null) : null,
     });
   }
   items.sort((a, b) => a.dueDay.localeCompare(b.dueDay) || Number(b.urgent) - Number(a.urgent) || a.title.localeCompare(b.title));
   const spaces = rooms.filter((r) => r.kind === "space");
-  return { tz, today, spaces, weekEnd, chores, completions, states, items, rooms, users, admins: users.filter((u) => u.role === "admin" && !u.disabled), stays, settings };
+  return { tz, today, spaces, weekEnd, chores, completions, states, items, doneTasks, progress, itemLedger, rooms, users, admins: users.filter((u) => u.role === "admin" && !u.disabled), stays, settings };
 }
 
+export const CLEANING_TAG: Record<string, string> = { turnover: "Guest turnover", pre_arrival_reset: "Pre-arrival reset", post_event: "Post-event", laundry: "Guest laundry", restock: "Restock", custom: "Cleaning" };
 const groupOf = (s: DueState): TodoGroup => (s === "overdue" ? "overdue" : s === "today" ? "today" : "week");

@@ -1,8 +1,10 @@
-import { Nav } from "@/components/client";
+import { Nav } from "@/components/AdminNav";
+import { GppToast } from "@/components/GppToast";
 import { DevBanner } from "@/components/DevBanner";
 import { logout } from "@/app/actions/auth";
 import { devLoginEnabled } from "@/lib/auth";
-import { requireAdminPage } from "@/lib/authz";
+import { getPreview, requireAdminPage } from "@/lib/authz";
+import { PreviewBanner } from "@/components/PreviewBits";
 import { ensureSettings } from "@/lib/data";
 import { pendingRequestCount, unreadCount } from "@/lib/inbox";
 
@@ -12,9 +14,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   // Layouts are not re-run on every client navigation, so each page also calls requireAdminPage().
   const user = await requireAdminPage();
   const settings = await ensureSettings();
+  const previewing = await getPreview();
   const [pending, unread] = await Promise.all([pendingRequestCount(), unreadCount(user.id)]);
   return (
     <>
+      {previewing && <PreviewBanner name={previewing.name} />}
       <Nav houseName={settings.houseName} logout={logout} userName={user.name} pending={pending} unread={unread} />
       <main className="w-full px-4 py-5 md:ml-60 md:w-auto md:px-8 md:py-8 lg:px-10">
         <div>
@@ -22,6 +26,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           {children}
         </div>
       </main>
+      <GppToast />
     </>
   );
 }

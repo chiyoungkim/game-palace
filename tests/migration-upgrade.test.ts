@@ -477,7 +477,48 @@ describe("spaces + checklists migration (0013) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0013 are additive", () => {
+describe("GPP + preview migration (0014) on a populated database", () => {
+  it("keeps users, chores, completions and tasks; nobody is opted in; mode defaults to per_item; the ledger works", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(14) }); // production as of 0013
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role) values ('Ada', 'ada@example.com', 'admin'), ('Vic', 'vic@example.com', 'visitor');
+      insert into chores (title, area, checklist) values ('Wipe counters', 'Kitchen', '[{"id":"a","text":"sink"}]'::jsonb);
+      insert into chore_completions (chore_id, done_by_user_id, note) values (1, 1, 'done');
+      insert into cleaning_tasks (title, kind, due_at, status) values ('Turnover: Blue', 'turnover', now(), 'done');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(15) });
+    const users = (await client.query<{ name: string; gpp_enabled: boolean }>("select name, gpp_enabled from users order by id")).rows;
+    expect(users.map((u) => [u.name, u.gpp_enabled])).toEqual([["Ada", false], ["Vic", false]]);
+    const st = (await client.query<{ points_mode: string; default_points: number; gpp_allow_negative: boolean; gpp_cleaning_points: unknown; gpp_rewards: unknown[] }>("select * from settings")).rows[0];
+    expect([st.points_mode, st.default_points, st.gpp_allow_negative, st.gpp_cleaning_points, st.gpp_rewards]).toEqual(["per_item", 10, false, null, []]);
+    const ch = (await client.query<{ title: string; points: number | null; points_per_item: number | null; checklist: unknown[] }>("select * from chores")).rows[0];
+    expect([ch.title, ch.points, ch.points_per_item, ch.checklist.length]).toEqual(["Wipe counters", null, null, 1]);
+    const comp = (await client.query<{ note: string; credited_user_id: number | null; points_awarded: number | null }>("select * from chore_completions")).rows[0];
+    expect([comp.note, comp.credited_user_id, comp.points_awarded]).toEqual(["done", null, null]);
+    expect((await client.query<{ status: string; credited_user_id: number | null }>("select status, credited_user_id from cleaning_tasks")).rows[0]).toEqual({ status: "done", credited_user_id: null });
+    await client.exec("insert into gpp_ledger (user_id, delta, kind, source_type, source_id) values (1, 10, 'earn', 'chore_completion', 1)");
+    await client.exec("insert into preview_log (admin_id, target_user_id) values (1, 2)");
+    expect((await client.query<{ s: string }>("select sum(delta)::text as s from gpp_ledger")).rows[0].s).toBe("10");
+    await client.exec("delete from users where id = 1");
+    expect((await client.query("select * from gpp_ledger")).rows).toHaveLength(0); // ledger rows follow their person
+    expect((await client.query<{ admin_id: number | null }>("select admin_id from preview_log")).rows[0].admin_id).toBeNull();
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0014 are additive", () => {
+  it("0014 only creates tables and indexes, adds columns and foreign keys", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0014_gpp_preview.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts.every((x) => /^(CREATE TABLE|CREATE INDEX|ALTER TABLE "\w+" ADD (COLUMN|CONSTRAINT))/.test(x))).toBe(true);
+  });
   it("0013 only adds an enum value, a table, columns and foreign keys", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0013_spaces_checklists.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -491,7 +532,7 @@ describe("migrations 0002-0013 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

@@ -2,8 +2,6 @@
 
 import { useActionState, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import type { ActionState } from "@/lib/forms";
 
 export function Submit({ children, className = "btn btn-primary", pendingText }: { children: ReactNode; className?: string; pendingText?: string }) {
@@ -69,84 +67,6 @@ export function ConfirmButton({ children, message, className = "btn btn-danger b
     >
       {children}
     </button>
-  );
-}
-
-const LINKS: { href: string; label: string; icon: string; badge?: "pending" | "unread" }[] = [
-  { href: "/", label: "Dashboard", icon: "🏠" },
-  { href: "/calendar", label: "Room timeline", icon: "🗓" },
-  { href: "/palace-calendar", label: "Palace calendar", icon: "🏰" },
-  { href: "/requests", label: "Requests", icon: "📥", badge: "pending" },
-  { href: "/stays", label: "Stays", icon: "🛏" },
-  { href: "/people", label: "People", icon: "👥" },
-  { href: "/library", label: "Game library", icon: "🎲" },
-  { href: "/events", label: "Events", icon: "🎉" },
-  { href: "/polls", label: "Polls", icon: "🗳" },
-  { href: "/cleaning", label: "Cleaning", icon: "🧹" },
-  { href: "/chores", label: "Chores", icon: "🛠" },
-  { href: "/kitchen", label: "Kitchen", icon: "🍳" },
-  { href: "/supplies", label: "Supplies", icon: "📦" },
-  { href: "/rooms", label: "Rooms", icon: "🚪" },
-  { href: "/availability", label: "Availability", icon: "✈️" },
-  { href: "/house-guide", label: "House guide", icon: "📖" },
-  { href: "/notifications", label: "Notifications", icon: "🔔", badge: "unread" },
-  { href: "/settings", label: "Settings", icon: "⚙️" },
-];
-
-export function Nav({ houseName, logout, userName, pending = 0, unread = 0 }: { houseName: string; logout: () => Promise<void>; userName?: string; pending?: number; unread?: number }) {
-  const pathname = usePathname();
-  const [open, setOpen] = useState(false);
-  const [prevPath, setPrevPath] = useState(pathname);
-  if (prevPath !== pathname) {
-    setPrevPath(pathname);
-    setOpen(false);
-  }
-  const active = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
-  const list = (
-    <nav aria-label="Main" className="flex flex-col gap-0.5">
-      {LINKS.map((l) => (
-        <Link
-          key={l.href}
-          href={l.href}
-          aria-current={active(l.href) ? "page" : undefined}
-          className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium ${
-            active(l.href) ? "bg-brand text-white" : "text-[#e9dcc7] hover:bg-white/10"
-          }`}
-        >
-          <span aria-hidden className="w-5 text-center">{l.icon}</span>
-          {l.label}
-          {l.badge && (l.badge === "pending" ? pending : unread) > 0 && (
-            <span data-testid={`badge-${l.badge}`} className="ml-auto min-w-5 rounded-full bg-amber px-1.5 text-center text-xs font-bold leading-5 text-white">{l.badge === "pending" ? pending : unread}</span>
-          )}
-        </Link>
-      ))}
-    </nav>
-  );
-  return (
-    <>
-      <header className="sticky top-0 z-40 flex items-center justify-between bg-walnut px-4 py-2.5 text-[#f6ead4] md:hidden">
-        <Link href="/" className="font-display text-lg font-semibold">🎲 {houseName}</Link>
-        <button className="rounded-lg border border-white/25 px-3 py-1.5 text-sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          {open ? "Close" : "Menu"}
-        </button>
-        {open && (
-          <div className="absolute left-0 right-0 top-full max-h-[80dvh] overflow-y-auto bg-walnut px-3 pb-4 pt-2 shadow-xl">
-            {list}
-            <form action={logout} className="mt-3 px-1">
-              <button className="btn btn-sm w-full">Log out</button>
-            </form>
-          </div>
-        )}
-      </header>
-      <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col bg-walnut p-4 md:flex">
-        <Link href="/" className="mb-5 block font-display text-xl font-semibold text-[#f6ead4]">🎲 {houseName}</Link>
-        <div className="flex-1 overflow-y-auto">{list}</div>
-        {userName && <p className="mb-2 truncate px-1 text-xs text-[#cdbb9c]">Signed in as {userName}</p>}
-        <form action={logout}>
-          <button className="btn btn-sm w-full">Log out</button>
-        </form>
-      </aside>
-    </>
   );
 }
 

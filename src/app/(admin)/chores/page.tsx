@@ -9,24 +9,45 @@ import { coveredRoomIds } from "@/lib/chore-checklist";
 import { describeSchedule, fmtKey } from "@/lib/chores";
 import { loadChores, type TodoGroup, type TodoItem } from "@/lib/chores-data";
 import { fmt } from "@/lib/time";
+import { TickingAs } from "@/components/CreditSelect";
+import { PointsForms } from "@/components/PointsForms";
+import { reassignCredit } from "@/app/actions/gpp";
+import { reassignItemCredit } from "@/app/actions/chores";
+import { loadPointsOverview } from "@/lib/gpp-data";
+import { rewardsText } from "@/lib/gpp";
+import { GuestCleaning } from "@/components/GuestCleaning";
+import { setTaskStatus } from "@/app/actions/house";
+import { CLEANING_TAG } from "@/lib/chores-data";
 
-const TABS = [["week", "This week"], ["all", "All chores"], ["history", "History"]] as const;
+const TABS = [["week", "This week"], ["all", "All chores"], ["cleaning", "Guest cleaning"], ["history", "History"], ["points", "Points"]] as const;
 const GROUPS: [TodoGroup, string][] = [["overdue", "Overdue"], ["today", "Today"], ["week", "This week"]];
+
+function CreditForm({ type, id, current, people }: { type: "chore_completion" | "cleaning_task"; id: number; current: number | null; people: { id: number; name: string }[] }) {
+  if (people.length === 0) return null;
+  return (
+    <form action={reassignCredit} className="mt-1 flex items-center gap-1.5 text-xs text-muted" data-testid="credit-form">
+      <input type="hidden" name="type" value={type} /><input type="hidden" name="id" value={id} />
+      <label className="flex items-center gap-1">Credited to <select name="credit" defaultValue={current ? String(current) : "none"} className="input w-auto py-0.5 text-xs">{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="none">No one</option></select></label>
+      <button className="btn btn-sm py-0.5 text-xs">Change</button>
+    </form>
+  );
+}
 
 export const metadata = { title: "Chores · Game Palace" };
 
-export default async function ChoresPage({ searchParams }: { searchParams: Promise<{ tab?: string; who?: string; chore?: string; area?: string; person?: string }> }) {
+export default async function ChoresPage({ searchParams }: { searchParams: Promise<{ show?: string; tab?: string; who?: string; chore?: string; area?: string; person?: string }> }) {
   const me = await requireAdminPage();
   const sp = await searchParams;
-  const tab = sp.tab === "all" || sp.tab === "history" ? sp.tab : "week";
+  const tab = sp.tab === "all" || sp.tab === "history" || sp.tab === "cleaning" || sp.tab === "points" ? sp.tab : "week";
   const data = await loadChores();
+  const gppPeople = data.users.filter((u) => u.gppEnabled && !u.disabled).map((u) => ({ id: u.id, name: u.name }));
   const nameOf = (id: number | null) => (id ? (data.users.find((u) => u.id === id)?.name ?? null) : null);
   const who = sp.who === "mine" || sp.who === "unassigned" ? sp.who : "all";
   const href = (t: string, extra: Record<string, string> = {}) => `/chores?${new URLSearchParams({ tab: t, ...extra }).toString()}`;
 
   return (
     <>
-      <PageHeader title="Chores" subtitle="House maintenance and recurring jobs. Only admins can see this." actions={<Link className="btn" href="/chores/import">Import a list</Link>} />
+      <PageHeader title="Chores" subtitle="House jobs, guest cleaning and recurring chores in one place. Only admins can see this." actions={<Link className="btn" href="/chores/import">Import a list</Link>} />
       <nav className="mb-4 flex gap-1 border-b border-line" aria-label="Chores sections">
         {TABS.map(([key, label]) => (
           <Link key={key} href={href(key)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === key ? "border-brand text-brand" : "border-transparent text-muted hover:text-walnut"}`} aria-current={tab === key ? "page" : undefined}>{label}</Link>
@@ -41,6 +62,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
               {([["all", "Everyone"], ["mine", "Mine"], ["unassigned", "Unassigned"]] as const).map(([k, l]) => (
                 <Link key={k} href={href("week", k === "all" ? {} : { who: k })} className={`btn btn-sm ${who === k ? "btn-primary" : ""}`}>{l}</Link>
               ))}
+              <span className="ml-auto"><TickingAs people={gppPeople} meId={me.id} /></span>
             </div>
             {visible.length === 0 ? (
               <Empty>Nothing due this week. 🎉</Empty>
@@ -50,7 +72,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                 if (!list.length) return null;
                 return (
                   <Section key={g} title={`${label} (${list.length})`}>
-                    <ul className="divide-y divide-line">{list.map((i) => <TodoRow key={i.key} item={i} assignee={nameOf(i.assigneeId)} />)}</ul>
+                    <ul className="divide-y divide-line">{list.map((i) => <TodoRow key={i.key} item={i} assignee={nameOf(i.assigneeId)} people={gppPeople} meId={me.id} />)}</ul>
                   </Section>
                 );
               })
@@ -71,6 +93,55 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
         );
       })()}
 
+      {tab === "points" && await (async () => {
+        const o = await loadPointsOverview();
+        const today = fmt(new Date(), data.tz, "yyyy-MM-dd");
+        const ranked = [...o.cards].sort((a, b) => b.week - a.week || b.balance - a.balance);
+        return (
+          <div className="space-y-4" data-testid="points-tab">
+            {o.cards.length === 0 ? (
+              <Empty>Nobody earns Game Palace Points yet. Turn it on for a person under People → Edit → &quot;Earns Game Palace Points (GPP)&quot;.</Empty>
+            ) : (
+              <>
+                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="points-cards">
+                  {o.cards.map((c) => (
+                    <li key={c.id} className="card p-4" data-testid="points-card">
+                      <div className="flex items-baseline justify-between gap-2"><h3 className="font-semibold text-walnut">{c.name}</h3><span className="text-2xl font-bold text-brand" data-testid="points-balance">{c.balance} <span className="text-xs font-medium text-muted">GPP</span></span></div>
+                      <dl className="mt-2 grid grid-cols-3 gap-2 text-center text-xs text-muted">
+                        <div><dt>This week</dt><dd className="text-sm font-semibold text-walnut">{c.week}</dd></div>
+                        <div><dt>This month</dt><dd className="text-sm font-semibold text-walnut">{c.month}</dd></div>
+                        <div><dt>All time</dt><dd className="text-sm font-semibold text-walnut">{c.all}</dd></div>
+                      </dl>
+                    </li>
+                  ))}
+                </ul>
+                <PointsForms people={o.cards.map((c) => ({ id: c.id, name: c.name, balance: c.balance }))} rewards={o.rewards} today={today} allowNegative={!!o.settings?.gppAllowNegative} />
+                <Section title="Leaderboard (this week)">
+                  <ol className="divide-y divide-line text-sm" data-testid="leaderboard">
+                    {ranked.map((c, i) => <li key={c.id} className="flex justify-between py-1.5"><span>{i + 1}. {c.name}</span><span className="font-medium">{c.week} GPP</span></li>)}
+                  </ol>
+                </Section>
+                <Section title="Recent activity">
+                  {o.recent.length === 0 ? <Empty>Nothing yet.</Empty> : (
+                    <ul className="divide-y divide-line text-sm" data-testid="points-activity">
+                      {o.recent.map((r) => (
+                        <li key={r.id} className="flex items-start justify-between gap-3 py-2">
+                          <span className="min-w-0"><span className="font-medium">{o.nameOf.get(r.userId)}</span> <span className="text-muted">· {r.kind}{r.note ? ` · ${r.note}` : ""} · {fmt(r.createdAt, data.tz, "MMM d, h:mm a")}</span></span>
+                          <span className={`shrink-0 font-semibold ${r.delta < 0 ? "text-danger" : "text-moss"}`}>{r.delta > 0 ? "+" : ""}{r.delta}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Section>
+              </>
+            )}
+            <p className="text-xs text-muted">Points mode, defaults and rewards are in <Link className="link" href="/settings">Settings</Link>. {o.rewards.length ? `Rewards: ${rewardsText(o.rewards).replace(/\n/g, "; ")}` : ""}</p>
+          </div>
+        );
+      })()}
+
+      {tab === "cleaning" && <GuestCleaning showDone={sp.show === "all"} />}
+
       {tab === "all" && (() => {
         const legacy = [...new Set(data.chores.filter((c) => !c.roomId && c.area?.trim()).map((c) => c.area!.trim()))].sort();
         const roomNameOf = new Map(data.rooms.map((r) => [r.id, r.name]));
@@ -80,7 +151,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
             id: c.id, title: c.title, description: c.description ?? "", area: c.area ?? "", roomId: c.roomId, category: c.category, assigneeUserId: c.assigneeUserId,
             scheduleType: c.scheduleType, recurrence: c.recurrence ?? "weekly", weekdays: c.weekdays, intervalCount: c.intervalCount, intervalUnit: c.intervalUnit ?? "days",
             dayOfMonth: c.dayOfMonth, weekOfMonth: c.weekOfMonth, monthOfYear: c.monthOfYear, startDate: c.startDate ?? "", dueDate: c.dueDate ?? "", activeMonths: c.activeMonths,
-            estimatedMinutes: c.estimatedMinutes, avoidWhenGuests: c.avoidWhenGuests, active: c.active, notes: c.notes ?? "", checklist: c.checklist,
+            estimatedMinutes: c.estimatedMinutes, points: c.points, pointsPerItem: c.pointsPerItem, avoidWhenGuests: c.avoidWhenGuests, active: c.active, notes: c.notes ?? "", checklist: c.checklist,
           };
           const next = !c.active ? "inactive" : s.due.state === "done" ? "done" : s.due.dueDay ? `${s.due.state === "overdue" ? "overdue since" : "next"} ${fmtKey(s.due.dueDay)}` : "";
           const assignee = nameOf(c.assigneeUserId);
@@ -132,6 +203,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
           if (sp.person && String(c.doneByUserId ?? "") !== sp.person) return false;
           return true;
         });
+        const cleaningRows = sp.chore || sp.person || sp.area ? [] : data.doneTasks.slice(0, 100);
         const areas = [...new Set(data.chores.map((c) => c.area).filter((a): a is string => !!a))].sort();
         const byMonth = new Map<string, number>();
         for (const r of rows) if (!r.skipped && r.cost != null) byMonth.set(fmt(r.doneAt, data.tz, "yyyy-MM"), (byMonth.get(fmt(r.doneAt, data.tz, "yyyy-MM")) ?? 0) + Number(r.cost));
@@ -153,9 +225,19 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                 </ul>
               </Section>
             )}
-            <Section title={`Completed (${rows.length})`}>
-              {rows.length === 0 ? <Empty>Nothing in the history yet.</Empty> : (
+            <Section title={`Completed (${rows.length + cleaningRows.length})`}>
+              {rows.length + cleaningRows.length === 0 ? <Empty>Nothing in the history yet.</Empty> : (
                 <ul className="divide-y divide-line" data-testid="history-list">
+                  {cleaningRows.map((t) => (
+                    <li key={`t${t.id}`} className="flex items-start justify-between gap-3 py-2.5" data-testid="history-cleaning">
+                      <div className="min-w-0">
+                        <div className="font-medium text-walnut">{t.title} <span className="badge bg-brand/15 text-brand">{CLEANING_TAG[t.kind] ?? "Cleaning"}</span></div>
+                        <CreditForm type="cleaning_task" id={t.id} current={t.creditedUserId} people={gppPeople} />
+                        <p className="text-xs text-muted">{t.doneAt ? fmt(t.doneAt, data.tz, "EEE MMM d, h:mm a") : ""}{t.roomId ? ` · ${data.rooms.find((r) => r.id === t.roomId)?.name ?? ""}` : ""}</p>
+                      </div>
+                      <form action={setTaskStatus}><Hidden name="id" value={t.id} /><input type="hidden" name="status" value="todo" /><button className="btn btn-sm">Reopen</button></form>
+                    </li>
+                  ))}
                   {rows.map((r) => {
                     const ch = choreById.get(r.choreId);
                     return (
@@ -164,6 +246,34 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                           <div className="font-medium text-walnut">{ch?.title ?? "Deleted chore"} {r.skipped && <span className="badge bg-muted/15 text-muted">skipped</span>}</div>
                           <p className="text-xs text-muted">{fmt(r.doneAt, data.tz, "EEE MMM d, h:mm a")}{nameOf(r.doneByUserId) ? ` · ${nameOf(r.doneByUserId)}` : ""}{ch?.area ? ` · ${ch.area}` : ""}{r.cost != null ? ` · ${money(Number(r.cost))}` : ""}</p>
                           {r.note && !r.skipped && <p className="text-sm">{r.note}</p>}
+                          {(() => {
+                            if (r.skipped || !r.forDate || !ch || ch.checklist.length === 0) return null;
+                            const ticks = data.progress.filter((p) => p.choreId === r.choreId && p.occurrenceKey === r.forDate && ch.checklist.some((i) => i.id === p.itemId));
+                            const pts = (pid: number) => data.itemLedger.filter((l) => l.sourceId === pid).reduce((n, l) => n + l.delta, 0);
+                            const per = new Map<number, number>();
+                            for (const t of ticks) if (t.creditedUserId) per.set(t.creditedUserId, (per.get(t.creditedUserId) ?? 0) + pts(t.id));
+                            if (r.creditedUserId && r.pointsAwarded) per.set(r.creditedUserId, (per.get(r.creditedUserId) ?? 0) + r.pointsAwarded);
+                            const credited = ticks.filter((t) => t.creditedUserId);
+                            if (per.size === 0 && credited.length === 0) return null;
+                            return (
+                              <details className="mt-1 text-xs" data-testid="item-credits">
+                                <summary className="cursor-pointer text-muted" data-testid="item-credit-summary">{ch.title} — {fmt(new Date(`${r.forDate}T12:00:00Z`), "UTC", "EEE MMM d")}: {[...per.entries()].map(([u, n]) => `${nameOf(u) ?? "Someone"} ${n}`).join(" · ")}</summary>
+                                <ul className="mt-1 space-y-1">
+                                  {credited.map((t) => (
+                                    <li key={t.id}>
+                                      <form action={reassignItemCredit} className="flex flex-wrap items-center gap-1.5">
+                                        <input type="hidden" name="id" value={t.id} />
+                                        <span className="min-w-0 flex-1">{ch.checklist.find((i) => i.id === t.itemId)?.text} <span className="text-muted">({pts(t.id)} GPP)</span></span>
+                                        <select name="credit" defaultValue={String(t.creditedUserId)} className="input w-auto py-0.5 text-xs" aria-label="Credited to">{gppPeople.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="none">No one</option></select>
+                                        <button className="btn btn-sm py-0.5 text-xs">Change</button>
+                                      </form>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </details>
+                            );
+                          })()}
+                          {!r.skipped && <CreditForm type="chore_completion" id={r.id} current={r.creditedUserId} people={gppPeople} />}
                         </div>
                         <form action={deleteChoreCompletion}><Hidden name="id" value={r.id} /><ConfirmButton message="Remove this entry?" className="btn btn-sm">Remove</ConfirmButton></form>
                       </li>

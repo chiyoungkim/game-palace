@@ -1,10 +1,13 @@
 import { regenerateCalendarToken, saveProfile } from "@/app/actions/portal";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import { Check, Field, Section } from "@/components/ui";
-import { requireUserPage } from "@/lib/authz";
+import { getCurrentUser, getPreview, requireUserPage } from "@/lib/authz";
 import { appUrl } from "@/lib/email";
 import { CATEGORY_LABEL, type NotifyCategory } from "@/lib/notify";
 import { loadProfile } from "@/lib/portal-data";
+import { loadMyPoints } from "@/lib/gpp-data";
+import { ensureSettings } from "@/lib/data";
+import { fmt } from "@/lib/time";
 
 export const metadata = { title: "Profile · Game Palace" };
 
@@ -16,11 +19,24 @@ export default async function Profile() {
   const p = await loadProfile({ id: user.id, role: user.role, name: user.name });
   if (!p) return null;
   const u = p.user;
-  const cats = user.role === "admin" ? [...GUEST_CATS, ...ADMIN_CATS] : GUEST_CATS;
+  const realAdmin = (await getCurrentUser())?.role === "admin" && !(await getPreview());
+  const cats = realAdmin ? [...GUEST_CATS, ...ADMIN_CATS] : GUEST_CATS;
+  const pts = await loadMyPoints(user.id);
+  const tz = (await ensureSettings()).timezone;
   const feed = `${appUrl()}/api/calendar/me/${u.calendarToken}`;
   return (
     <div className="space-y-5">
       <h1 className="text-2xl font-semibold text-walnut sm:text-3xl">Profile</h1>
+      {pts && (
+        <Section title="Game Palace Points">
+          <p id="points" className="text-2xl font-bold text-brand" data-testid="my-gpp">Game Palace Points: {pts.balance} GPP</p>
+          {pts.history.length > 0 && (
+            <ul className="mt-2 divide-y divide-line text-sm" data-testid="my-gpp-history">
+              {pts.history.map((h) => <li key={h.id} className="flex justify-between gap-3 py-1.5"><span className="text-muted">{fmt(h.createdAt, tz, "MMM d")} · {h.kind}{h.note ? ` · ${h.note}` : ""}</span><span className={h.delta < 0 ? "text-danger" : "text-moss"}>{h.delta > 0 ? "+" : ""}{h.delta}</span></li>)}
+            </ul>
+          )}
+        </Section>
+      )}
       <ActionForm action={saveProfile} className="space-y-5" data-testid="profile-form">
         <Section title="About you">
           <div className="grid gap-3 sm:grid-cols-2">

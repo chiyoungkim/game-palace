@@ -53,6 +53,7 @@ describe("authorization audit (static)", () => {
       while ((m = re.exec(src))) {
         count++;
         if (f === "portal.ts") expect(m[3], `${f}:${m[1]}`).toMatch(/^(const user = )?await requireUser\(\);$/);
+        else if (f === "preview.ts") expect(m[3], `${f}:${m[1]}`).toMatch(/^(const \w+ = )?await requireRealAdmin\(\);$/);
         else expect(m[3], `${f}:${m[1]}`).toMatch(/^(const \w+ = )?await requireAdmin\(\);$/);
       }
       expect(src).not.toMatch(/export (const|let|function (?!async))/);

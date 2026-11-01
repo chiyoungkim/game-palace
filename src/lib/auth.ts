@@ -25,6 +25,27 @@ export async function verifySession(token: string | undefined): Promise<{ uid: n
   }
 }
 
+export const PREVIEW_COOKIE = "gp_preview";
+export const PREVIEW_MINUTES = 30;
+
+/**
+ * "Preview as…": a short-lived signed token naming the admin who started it and the person being previewed.
+ * It is only honoured when the real session user is that same admin (re-checked on every request), so a copied or forged cookie is inert.
+ */
+export async function signPreview(adminId: number, targetId: number): Promise<string> {
+  return new SignJWT({ typ: "preview", as: adminId, pv: targetId }).setProtectedHeader({ alg: "HS256" }).setIssuedAt().setExpirationTime(`${PREVIEW_MINUTES * 60}s`).sign(key());
+}
+
+export async function verifyPreview(token: string | undefined): Promise<{ as: number; pv: number } | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, key());
+    return payload.typ === "preview" && Number.isInteger(payload.as) && Number.isInteger(payload.pv) ? { as: payload.as as number, pv: payload.pv as number } : null;
+  } catch {
+    return null;
+  }
+}
+
 export const cookieOptions = (maxAge = MAX_AGE) => ({
   httpOnly: true,
   sameSite: "lax" as const,

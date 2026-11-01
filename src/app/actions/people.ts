@@ -20,6 +20,7 @@ const personForm = z.object({
   dogNotes: optStr,
   petAllergy: checkbox,
   notes: optStr,
+  gppEnabled: checkbox,
 });
 
 /** Creates (invites) or edits a person. The email is the sign-in key, so adding a person is how you invite them. */
@@ -46,6 +47,7 @@ export async function savePerson(_prev: ActionState, fd: FormData): Promise<Acti
     dogNotes: d.dogNotes,
     petAllergy: d.petAllergy,
     notes: d.notes,
+    gppEnabled: d.gppEnabled,
   };
   let id = d.id;
   if (id) {

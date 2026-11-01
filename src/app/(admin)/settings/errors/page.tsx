@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SettingsTabs } from "@/components/SettingsTabs";
 import { resolveAllErrorsAction, resolveErrorAction } from "@/app/actions/errors";
 import { Hidden, PageHeader, Section } from "@/components/ui";
 import { requireAdminPage } from "@/lib/authz";
@@ -36,6 +37,7 @@ export default async function ErrorsPage() {
   return (
     <div className="max-w-5xl">
       <PageHeader title="Errors" subtitle={<>Things that went wrong inside the app, grouped by cause. <Link className="link" href="/settings">Back to settings</Link></>} />
+      <SettingsTabs current="errors" />
       <Section title={`Unresolved (${open.length})`} actions={open.length > 0 ? <form action={resolveAllErrorsAction}><button className="btn btn-sm" data-testid="resolve-all">Resolve all</button></form> : undefined}>
         {open.length === 0 ? <p className="text-sm text-muted" data-testid="no-errors">No unresolved errors. 🎉</p> : <ul className="space-y-2" data-testid="error-list">{open.map((r) => <Card key={r.id} r={r} />)}</ul>}
       </Section>

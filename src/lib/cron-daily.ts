@@ -1,3 +1,4 @@
+import { weeklyDigestLine } from "./gpp-data";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { loadChores } from "./chores-data";
@@ -90,13 +91,16 @@ async function sendDigest(now: Date): Promise<number> {
   const chores = await loadChores(now);
   const choresDue = chores.items.filter((i) => i.kind === "chore" && i.dueDay <= today).length;
   const errors = await errorsLast24h(now);
+  // GPP: a one-line scoreboard on Mondays (the last 7 days)
+  const gppLine = new Date(`${today}T12:00:00Z`).getUTCDay() === 1 ? await weeklyDigestLine(now) : "";
   let digests = 0;
-  if (pending + arrivals.length + departures.length + choresDue + errors > 0) {
+  if (pending + arrivals.length + departures.length + choresDue + errors + (gppLine ? 1 : 0) > 0) {
     const lines = [
       pending ? `${pending} request${pending === 1 ? "" : "s"} waiting` : null,
       arrivals.length ? `Arriving today: ${arrivals.map((s) => nameOf(s.guestId)).join(", ")}` : null,
       departures.length ? `Leaving today: ${departures.map((s) => nameOf(s.guestId)).join(", ")}` : null,
       choresDue ? `${choresDue} chore${choresDue === 1 ? "" : "s"} due` : null,
+      gppLine || null,
       errors ? `${errors} error${errors === 1 ? "" : "s"} in the last 24h (see Settings > Errors)` : null,
     ].filter(Boolean) as string[];
     digests = await notifyAdmins({ kind: "digest", category: "digest", title: "Your Game Palace day", body: lines.join("\n"), href: pending ? "/requests" : "/", dedupeKey: `digest:${today}` });

@@ -72,7 +72,7 @@ export default async function Shelf({ searchParams }: { searchParams: Promise<{ 
       )}
       <div className="game-main min-w-0 space-y-6">
       {lib.mine.length > 0 && (
-        <section aria-label="My game requests" data-testid="my-game-requests">
+        <section id="requests" aria-label="My game requests" data-testid="my-game-requests">
           <h2 className="mb-2 text-lg font-semibold text-walnut">My game requests</h2>
           <ul className="space-y-2">
             {lib.mine.map((r) => (

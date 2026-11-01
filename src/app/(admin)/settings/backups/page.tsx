@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SettingsTabs } from "@/components/SettingsTabs";
 import { desc } from "drizzle-orm";
 import { backupNow } from "@/app/actions/backups";
 import { ActionForm, Submit } from "@/components/client";
@@ -20,6 +21,7 @@ export default async function BackupsPage() {
   return (
     <div className="max-w-5xl">
       <PageHeader title="Backups" subtitle={<>Encrypted copies of everything in the database, made every day. <Link className="link" href="/settings">Back to settings</Link></>} />
+      <SettingsTabs current="backups" />
       {!keyOk && (
         <div className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger" role="alert" data-testid="no-key">
           BACKUP_ENCRYPTION_KEY isn&apos;t set, so no backups are being made. See the README (&quot;Backups&quot;) for the one-line command that makes a key.

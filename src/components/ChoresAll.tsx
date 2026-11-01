@@ -29,6 +29,8 @@ export interface ChoreFormValues {
   dueDate: string;
   activeMonths: number[];
   estimatedMinutes: number | null;
+  points: number | null;
+  pointsPerItem: number | null;
   avoidWhenGuests: boolean;
   active: boolean;
   notes: string;
@@ -38,7 +40,7 @@ export interface ChoreFormValues {
 export const blankChore: ChoreFormValues = {
   title: "", description: "", area: "", roomId: null, category: "cleaning", assigneeUserId: null, scheduleType: "fixed", recurrence: "weekly",
   weekdays: [6], intervalCount: null, intervalUnit: "days", dayOfMonth: null, weekOfMonth: 1, monthOfYear: null, startDate: "", dueDate: "",
-  activeMonths: [], estimatedMinutes: null, avoidWhenGuests: false, active: true, notes: "", checklist: [],
+  activeMonths: [], estimatedMinutes: null, points: null, pointsPerItem: null, avoidWhenGuests: false, active: true, notes: "", checklist: [],
 };
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -191,6 +193,8 @@ function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; optio
           </select>
         </Field>
         <Field label="Takes about (minutes)"><input type="number" min={1} name="estimatedMinutes" className="input" value={v.estimatedMinutes ?? ""} onChange={(e) => set("estimatedMinutes", e.target.value ? Number(e.target.value) : null)} /></Field>
+        <Field label="GPP for the whole chore (optional)" hint="Used in per-chore mode. Blank = the default."><input type="number" min={0} max={10000} name="points" className="input" value={v.points ?? ""} onChange={(e) => set("points", e.target.value ? Number(e.target.value) : null)} /></Field>
+        <Field label="GPP per checklist item (optional)" hint="Used in per-item mode. Blank = the default."><input type="number" min={0} max={10000} name="pointsPerItem" className="input" value={v.pointsPerItem ?? ""} onChange={(e) => set("pointsPerItem", e.target.value ? Number(e.target.value) : null)} /></Field>
       </div>
 
       <fieldset className="space-y-3 rounded-lg border border-line bg-cream/50 p-3">

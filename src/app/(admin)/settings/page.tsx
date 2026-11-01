@@ -3,16 +3,25 @@ import { headers } from "next/headers";
 import { setIncludeChoresInCalendar } from "@/app/actions/chores";
 import { setBggWeeklyRefresh } from "@/app/actions/bgg-refresh";
 import { saveChecklistSettings } from "@/app/actions/chores";
+import { saveGppSettings } from "@/app/actions/gpp";
+import { rewardsText } from "@/lib/gpp";
 import { RESET_CHECKLIST, SPACE_TURNOVER_CHECKLIST, TURNOVER_CHECKLIST } from "@/lib/rules/cleaning";
 import { regenerateIcsToken, saveSettings } from "@/app/actions/house";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import Link from "next/link";
+import { SettingsTabs } from "@/components/SettingsTabs";
 import { Check, Field, PageHeader, Section } from "@/components/ui";
 import { ensureSettings } from "@/lib/data";
+import { desc } from "drizzle-orm";
+import { getDb, schema } from "@/db";
+import { fmt } from "@/lib/time";
 
 export default async function SettingsPage() {
   await requireAdminPage();
   const s = await ensureSettings();
+  const db = await getDb();
+  const [previews, allUsers] = await Promise.all([db.select().from(schema.previewLog).orderBy(desc(schema.previewLog.startedAt)).limit(20), db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users)]);
+  const uname = new Map(allUsers.map((u) => [u.id, u.name]));
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
@@ -20,6 +29,7 @@ export default async function SettingsPage() {
   return (
     <div className="max-w-5xl">
       <PageHeader title="Settings" />
+      <SettingsTabs current="general" />
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="House">
           <ActionForm action={saveSettings} className="space-y-3">
@@ -64,6 +74,34 @@ export default async function SettingsPage() {
             <Field label="Pre-arrival reset (one per line)"><textarea name="preArrival" rows={4} className="input" defaultValue={(s.preArrivalChecklist ?? RESET_CHECKLIST).join("\n")} /></Field>
             <Submit>Save checklists</Submit>
           </ActionForm>
+        </Section>
+        <Section title="Game Palace Points (GPP)">
+          <p className="mb-2 text-sm text-muted">Turn points on for a person under People. Changing the mode affects future completions only; the ledger is never rewritten.</p>
+          <ActionForm action={saveGppSettings} className="space-y-3" data-testid="gpp-settings">
+            <Field label="How points are earned">
+              <select name="pointsMode" className="input" defaultValue={s.pointsMode === "per_chore" ? "per_chore" : "per_item"} data-testid="gpp-mode">
+                <option value="per_item">Per checklist item (a chore with no checklist counts as one item)</option>
+                <option value="per_chore">Per chore (each chore or cleaning task is worth its points)</option>
+              </select>
+            </Field>
+            <Field label="Default points"><input name="defaultPoints" type="number" min={0} max={10000} className="input" defaultValue={s.defaultPoints} required /></Field>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {([["kindTurnover", "Guest turnover", "turnover"], ["kindPreArrival", "Pre-arrival reset", "pre_arrival_reset"], ["kindPostEvent", "Post-event", "post_event"], ["kindLaundry", "Guest laundry", "laundry"], ["kindRestock", "Restock", "restock"]] as const).map(([name, label, key]) => (
+                <Field key={name} label={`${label} (GPP)`}><input name={name} type="number" min={0} max={10000} className="input" defaultValue={s.gppCleaningPoints?.[key] ?? ""} placeholder={String(s.defaultPoints)} /></Field>
+              ))}
+            </div>
+            <Check name="allowNegative" label="Allow balances to go below zero" defaultChecked={s.gppAllowNegative} />
+            <Field label="Rewards (one per line: name — cost)" hint="They pre-fill the Spend dialog."><textarea name="rewards" rows={4} className="input" defaultValue={rewardsText(s.gppRewards ?? [])} placeholder="Pick next game night game — 100" data-testid="gpp-rewards" /></Field>
+            <Submit>Save points settings</Submit>
+          </ActionForm>
+        </Section>
+        <Section title="Guest-portal previews">
+          <p className="mb-2 text-sm text-muted">Who previewed the guest portal as whom (read-only). The 20 most recent.</p>
+          {previews.length === 0 ? <p className="text-sm text-muted">No previews yet.</p> : (
+            <ul className="divide-y divide-line text-sm" data-testid="preview-log">
+              {previews.map((p) => <li key={p.id} className="py-1.5">{p.adminId ? uname.get(p.adminId) ?? "An admin" : "An admin"} previewed as {p.targetUserId ? uname.get(p.targetUserId) ?? "someone" : "someone"} <span className="text-muted">· {fmt(p.startedAt, s.timezone, "MMM d, h:mm a")}</span></li>)}
+            </ul>
+          )}
         </Section>
         <Section title="BoardGameGeek">
           <p className="mb-2 text-sm text-muted">

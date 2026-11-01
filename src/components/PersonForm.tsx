@@ -33,6 +33,7 @@ export function PersonForm({ person, people }: { person?: User; people: User[] }
       <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
         <Check name="hasDog" label="Has a dog" defaultChecked={person?.hasDog} />
         <Check name="petAllergy" label="Pet allergy" defaultChecked={person?.petAllergy} />
+        <Check name="gppEnabled" label="Earns Game Palace Points (GPP)" defaultChecked={person?.gppEnabled} />
         <Field label="Dog notes" className="sm:col-span-2"><input name="dogNotes" className="input" defaultValue={person?.dogNotes ?? ""} placeholder="Name, breed, quirks" /></Field>
         <Field label="Notes" className="sm:col-span-2"><textarea name="notes" rows={3} className="input" defaultValue={person?.notes ?? ""} /></Field>
       </div>

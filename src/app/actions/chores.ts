@@ -12,6 +12,9 @@ import { checkbox, formObject, idField, localDate, optInt, optStr, parseForm, re
 import { copyChecklist, normalizeChecklist, newItemId, withRoomItems } from "@/lib/chore-checklist";
 import { guessSpaceType, mergeChecklist, parseChoreText, planImport, type ImportWarning, type ParseOptions, type PlanOptions, type ProposedChore } from "@/lib/chore-import";
 import { dayKey, parseLocalInput, shiftDayKey } from "@/lib/time";
+import { donePoints, tickPoints } from "@/lib/gpp";
+import { TICK_AS_COOKIE, earn, isOptedIn, moveCredit, resolveCredit, reverseSource } from "@/lib/gpp-data";
+import { cookies } from "next/headers";
 
 const refresh = () => revalidatePath("/", "layout");
 const safeJson = (t: string): unknown => {
@@ -48,6 +51,8 @@ const choreForm = z.object({
   dueDate: localDate,
   activeMonths: intList(1, 12),
   estimatedMinutes: optInt,
+  points: optInt,
+  pointsPerItem: optInt,
   avoidWhenGuests: checkbox,
   active: checkbox,
   notes: optStr,
@@ -73,6 +78,7 @@ export async function saveChore(_prev: ActionState, fd: FormData): Promise<Actio
     intervalUnit: null as (typeof d)["intervalUnit"] | null, dayOfMonth: null as number | null, weekOfMonth: null as number | null,
     monthOfYear: null as number | null, startDate: null as string | null, dueDate: null as string | null,
     activeMonths: [...new Set(d.activeMonths)].sort((a, b) => a - b), estimatedMinutes: d.estimatedMinutes && d.estimatedMinutes > 0 ? d.estimatedMinutes : null,
+    points: d.points != null && d.points >= 0 && d.points <= 10000 ? d.points : null, pointsPerItem: d.pointsPerItem != null && d.pointsPerItem >= 0 && d.pointsPerItem <= 10000 ? d.pointsPerItem : null,
     avoidWhenGuests: d.avoidWhenGuests, active: d.active, notes: d.notes,
     checklist: normalizeChecklist(d.checklist ? safeJson(d.checklist) : []),
   };
@@ -167,23 +173,37 @@ const decimal = z.preprocess(
 export async function completeChore(fd: FormData) {
   await requireAdmin();
   const me = await getCurrentUser();
-  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), note: optStr, cost: decimal, forDate: localDate, markAll: checkbox }), fd);
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), note: optStr, cost: decimal, forDate: localDate, markAll: checkbox, credit: optStr }), fd);
   if (!parsed.ok) return;
   const d = parsed.data;
   const db = await getDb();
   const chore = (await db.select().from(schema.chores).where(eq(schema.chores.id, d.id as number)))[0];
   if (!chore) return;
+  // who gets the points: the dropdown ("none" = no one); without it, the signed-in admin
+  const creditTo = resolveCredit(d.credit, (await cookies()).get(TICK_AS_COOKIE)?.value, me?.id ?? null);
+  const creditedUserId = (await isOptedIn(creditTo)) ? creditTo : null;
+  const settings = await ensureSettings();
+  let ticked = 0;
+  if (d.forDate && chore.checklist.length > 0) {
+    const have = await db.select({ itemId: schema.choreChecklistProgress.itemId }).from(schema.choreChecklistProgress).where(and(eq(schema.choreChecklistProgress.choreId, chore.id), eq(schema.choreChecklistProgress.occurrenceKey, d.forDate)));
+    const ids = new Set(chore.checklist.map((i) => i.id));
+    ticked = have.filter((h) => ids.has(h.itemId)).length;
+  }
+  const points = donePoints(settings, { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length }, ticked);
   if (d.markAll && chore.checklist.length > 0 && d.forDate) {
     // "Mark all done?": tick whatever is still open for this occurrence so the record is complete
     await db.insert(schema.choreChecklistProgress).values(chore.checklist.map((i) => ({ choreId: chore.id, occurrenceKey: d.forDate as string, itemId: i.id, doneById: me?.id ?? null }))).onConflictDoNothing();
   }
-  await db.insert(schema.choreCompletions).values({
+  const [comp] = await db.insert(schema.choreCompletions).values({
     choreId: chore.id,
     doneByUserId: me?.id ?? null,
     note: d.note,
     cost: d.cost == null ? null : d.cost.toFixed(2),
     forDate: d.forDate,
-  });
+    creditedUserId,
+    pointsAwarded: points,
+  }).returning({ id: schema.choreCompletions.id });
+  await earn({ userId: creditedUserId, points, sourceType: "chore_completion", sourceId: comp.id, createdById: me?.id ?? null });
   // finishing it ends any snooze
   await db.update(schema.chores).set({ snoozedUntil: null }).where(eq(schema.chores.id, chore.id));
   await calendarTouched("chores");
@@ -240,6 +260,7 @@ export async function deleteChoreCompletion(fd: FormData) {
   const parsed = parseForm(z.object({ id: idField.refine((v) => v != null) }), fd);
   if (!parsed.ok) return;
   const db = await getDb();
+  await reverseSource("chore_completion", parsed.data.id as number, (await getCurrentUser())?.id ?? null, "Completion removed");
   await db.delete(schema.choreCompletions).where(and(eq(schema.choreCompletions.id, parsed.data.id as number)));
   await calendarTouched("chores");
   refresh();
@@ -259,15 +280,26 @@ export async function setIncludeChoresInCalendar(fd: FormData) {
 export async function toggleChoreItem(fd: FormData) {
   await requireAdmin();
   const me = await getCurrentUser();
-  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), occurrence: localDate, itemId: reqStr("Item") }), fd);
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), occurrence: localDate, itemId: reqStr("Item"), credit: optStr }), fd);
   if (!parsed.ok || !parsed.data.occurrence) return;
   const db = await getDb();
   const chore = (await db.select().from(schema.chores).where(eq(schema.chores.id, parsed.data.id as number)))[0];
   if (!chore || !chore.checklist.some((i) => i.id === parsed.data.itemId)) return;
   const key = { choreId: chore.id, occurrenceKey: parsed.data.occurrence, itemId: parsed.data.itemId };
   const existing = await db.select({ id: schema.choreChecklistProgress.id }).from(schema.choreChecklistProgress).where(and(eq(schema.choreChecklistProgress.choreId, key.choreId), eq(schema.choreChecklistProgress.occurrenceKey, key.occurrenceKey), eq(schema.choreChecklistProgress.itemId, key.itemId)));
-  if (existing.length) await db.delete(schema.choreChecklistProgress).where(eq(schema.choreChecklistProgress.id, existing[0].id));
-  else await db.insert(schema.choreChecklistProgress).values({ ...key, doneById: me?.id ?? null }).onConflictDoNothing();
+  if (existing.length) {
+    await db.delete(schema.choreChecklistProgress).where(eq(schema.choreChecklistProgress.id, existing[0].id));
+    await reverseSource("checklist_item", existing[0].id, me?.id ?? null, "Item unticked");
+  } else {
+    // each tick credits the person who ticked it: the signed-in admin, or whoever "Ticking as" names on a shared device
+    const creditTo = resolveCredit(parsed.data.credit, (await cookies()).get(TICK_AS_COOKIE)?.value, me?.id ?? null);
+    const creditedUserId = (await isOptedIn(creditTo)) ? creditTo : null;
+    const [row] = await db.insert(schema.choreChecklistProgress).values({ ...key, doneById: me?.id ?? null, creditedUserId }).onConflictDoNothing().returning({ id: schema.choreChecklistProgress.id });
+    if (row) {
+      const settings = await ensureSettings();
+      await earn({ userId: creditedUserId, points: tickPoints(settings, { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length }), sourceType: "checklist_item", sourceId: row.id, createdById: me?.id ?? null });
+    }
+  }
   refresh();
 }
 
@@ -447,4 +479,26 @@ export async function saveChecklistSettings(_prev: ActionState, fd: FormData): P
   await db.update(schema.settings).set({ turnoverChecklist: val("turnover"), preArrivalChecklist: val("preArrival"), spaceTurnoverChecklist: val("space") }).where(eq(schema.settings.id, s.id));
   refresh();
   return { ok: true, message: "Checklists saved. New turnover tasks use them; existing tasks keep theirs." };
+}
+
+/** Change who one ticked checklist item was credited to: reverses the old person's points for that item and earns them for the new one. */
+export async function reassignItemCredit(fd: FormData): Promise<void> {
+  await requireAdmin();
+  const me = await getCurrentUser();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), credit: optStr }), fd);
+  if (!parsed.ok) return;
+  const id = parsed.data.id as number;
+  const to = !parsed.data.credit || parsed.data.credit === "none" ? null : Number(parsed.data.credit);
+  if (to != null && !(await isOptedIn(to))) return;
+  const db = await getDb();
+  const row = (await db.select().from(schema.choreChecklistProgress).where(eq(schema.choreChecklistProgress.id, id)))[0];
+  if (!row) return;
+  const chore = (await db.select().from(schema.chores).where(eq(schema.chores.id, row.choreId)))[0];
+  if (!chore) return;
+  const ledger = await db.select().from(schema.gppLedger).where(and(eq(schema.gppLedger.sourceType, "checklist_item"), eq(schema.gppLedger.sourceId, id)));
+  const paid = ledger.filter((l) => l.kind === "earn").reduce((n, l) => Math.max(n, l.delta), 0);
+  const points = paid || tickPoints(await ensureSettings(), { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length });
+  await moveCredit({ sourceType: "checklist_item", sourceId: id, toUserId: to, points, createdById: me?.id ?? null });
+  await db.update(schema.choreChecklistProgress).set({ creditedUserId: to }).where(eq(schema.choreChecklistProgress.id, id));
+  refresh();
 }

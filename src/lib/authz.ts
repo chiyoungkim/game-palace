@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
-import { SESSION_COOKIE, verifySession } from "./auth";
+import { PREVIEW_COOKIE, SESSION_COOKIE, verifyPreview, verifySession } from "./auth";
 import { adminEmailsFromEnv, effectiveAccount, type Role } from "./roles";
 
 export interface SessionUser {
@@ -33,17 +33,53 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   return { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl };
 });
 
-/** For server actions and route handlers: throws unless an enabled admin is signed in. */
+/**
+ * The person an admin is previewing the guest portal as, or null. Only honoured when the REAL session user is an enabled admin
+ * and the signed cookie names that same admin; the target must still be an enabled account. Re-checked on every request.
+ */
+export const getPreview = cache(async (): Promise<SessionUser | null> => {
+  const real = await getCurrentUser();
+  if (!real || real.role !== "admin") return null;
+  let token: string | undefined;
+  try {
+    token = (await cookies()).get(PREVIEW_COOKIE)?.value;
+  } catch {
+    return null;
+  }
+  const claim = await verifyPreview(token);
+  if (!claim || claim.as !== real.id || claim.pv === real.id) return null;
+  const db = await getDb();
+  const row = (await db.select().from(schema.users).where(eq(schema.users.id, claim.pv)))[0];
+  const user = effectiveAccount(row, adminEmailsFromEnv());
+  return user ? { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl } : null;
+});
+
+/** Previewing is strictly read-only: every mutation refuses while a valid preview is active. */
+export async function assertNotPreviewing(): Promise<void> {
+  const pv = await getPreview();
+  if (pv) throw new Error(`Previewing as ${pv.name} — actions are disabled`);
+}
+
+/** For server actions and route handlers: throws unless an enabled admin is signed in (and not in a read-only preview). */
 export async function requireAdmin(): Promise<SessionUser> {
+  const user = await getCurrentUser();
+  if (!user || user.role !== "admin") throw new Error("Forbidden");
+  await assertNotPreviewing();
+  return user;
+}
+
+/** Only for starting/ending a preview: an enabled admin, ignoring any preview already running. */
+export async function requireRealAdmin(): Promise<SessionUser> {
   const user = await getCurrentUser();
   if (!user || user.role !== "admin") throw new Error("Forbidden");
   return user;
 }
 
-/** For visitor server actions: throws unless any enabled signed-in person is present. Ownership is checked by the action. */
+/** For visitor server actions: throws unless any enabled signed-in person is present. Ownership is checked by the action. Refuses in preview. */
 export async function requireUser(): Promise<SessionUser> {
   const user = await getCurrentUser();
   if (!user) throw new Error("Forbidden");
+  await assertNotPreviewing();
   return user;
 }
 
@@ -55,9 +91,10 @@ export async function requireAdminPage(): Promise<SessionUser> {
   return user;
 }
 
-/** For pages any invited, enabled person may see (e.g. /welcome). */
+/** For pages any invited, enabled person may see (e.g. /welcome). Returns the portal viewer with role "visitor". During an admin's preview this is the PREVIEWED person, so every loader applies that person's visibility rules. */
 export async function requireUserPage(): Promise<SessionUser> {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  return user;
+  // The guest portal always renders the VISITOR experience, for admins too: their own stays, RSVPs and requests, no admin-wide data.
+  return { ...((await getPreview()) ?? user), role: "visitor" };
 }
