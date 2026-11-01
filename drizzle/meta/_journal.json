@@ -92,6 +92,13 @@
       "when": 1793510723732,
       "tag": "0012_bgg_refresh_locks",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1793539785638,
+      "tag": "0013_spaces_checklists",
+      "breakpoints": true
     }
   ]
 }

@@ -48,8 +48,7 @@ h1, h2, .font-display { font-family: var(--font-display); }
   --box: clamp(100px, 4.4vw + 82px, 200px);
   --u: calc(var(--box) / 20);
   background: linear-gradient(#3b2415, #2c1a0f);
-  /* top room so fanned expansions stay inside the frame and their labels are fully visible */
-  padding: calc(14px + var(--box) * 0.42) 14px 0;
+  padding: 14px 14px 0;
   border-radius: 14px;
   box-shadow: inset 0 0 0 4px #5a3a22, inset 0 6px 18px rgba(0,0,0,.45);
 }
@@ -107,29 +106,33 @@ a:hover > .game-box, a:focus-visible > .game-box { transform: translateY(-8px) r
 .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 
 /* ---------- Expansion stacks ---------- */
-.shelf-stack { --fan: 0; --shift: 0px; position: relative; /* reserve the stacked boxes' footprint (5u) so a stack never pokes past its cell, even in the first/last column */ width: calc(100% - 16px - var(--u) * 5); max-width: calc(var(--box) - 12px); transform: translateX(calc(var(--u) * -2.5)); }
+.shelf-stack { --fan: 0; --dir: 1; --step: 60px; position: relative; width: calc(100% - 16px - var(--u) * 3); max-width: calc(var(--box) - 12px); transform: translateX(calc(var(--u) * -1.5)); }
 .shelf-stack > .game-box { max-width: none; position: relative; z-index: 5; }
-.stack-fan { position: absolute; inset: 0; z-index: 4; pointer-events: none; transform: translateX(calc(var(--fan) * var(--shift))); transition: transform .3s cubic-bezier(.34, 1.4, .64, 1); }
+.stack-fan { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+/* every expansion is a same-size box behind the base. At rest the first few peek out up-right; fanned, they slide out
+   sideways in a row (direction --dir, spacing --step set by StackFan from the room available), each a little more rotated. */
 .stack-back {
-  --c: calc(var(--i) - (var(--n) - 1) / 2);
-  position: absolute; z-index: calc(4 - var(--i) + var(--fan) * (2 * var(--i) - 3));
-  top: calc((var(--i) + 1) * var(--u) * -1); right: calc((var(--i) + 1) * var(--u) * -1); width: calc(96% - var(--i) * 3%);
+  position: absolute; z-index: calc(var(--n) - var(--i)); left: 0; top: 0; width: 100%;
   aspect-ratio: 3 / 4; border-radius: 3px; overflow: hidden;
   box-shadow: 2px -1px 0 rgba(0,0,0,.3), inset 0 0 0 1px rgba(255,255,255,.2);
   transform-origin: 50% 100%;
-  transform: translate(calc(var(--fan) * (var(--i) + 1) * var(--u) * -1), calc(var(--fan) * ((var(--i) + 1) * var(--u) - var(--u) * 2.4))) rotate(calc(var(--fan) * var(--c) * 11deg));
+  transform: translate(calc((1 - var(--fan)) * (var(--i) + 1) * var(--u) * .9 + var(--fan) * var(--dir) * (var(--i) + 1) * var(--step)), calc((1 - var(--fan)) * (var(--i) + 1) * var(--u) * -1))
+    rotate(calc(var(--fan) * var(--dir) * (var(--i) + 1) / var(--n) * 4deg));
   opacity: calc(1 - (1 - var(--fan)) * clamp(0, var(--i) - 2, 1));
-  transition: transform .3s cubic-bezier(.34, 1.56, .64, 1) calc(var(--i) * 40ms), opacity .2s ease calc(var(--i) * 40ms);
+  transition: transform .32s cubic-bezier(.34, 1.56, .64, 1) calc(var(--i) * 40ms), opacity .2s ease calc(var(--i) * 40ms);
 }
 .stack-back img { width: 100%; height: 100%; object-fit: contain; background: #1b1209; }
+/* the name sits in the strip of the box that stays visible (the side away from the base) */
 .stack-label {
-  position: absolute; left: 3px; top: 4px; max-height: calc(100% - 8px); padding: 3px 1px; overflow: hidden; border-radius: 3px;
-  writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; text-overflow: ellipsis;
-  font-size: clamp(10px, calc(var(--box) / 10), 15px); font-weight: 700; line-height: 1.1; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.7); background: rgba(0,0,0,.4);
-  opacity: var(--fan); transition: opacity .2s ease calc(var(--i) * 40ms + 80ms);
+  position: absolute; top: 4px; bottom: 4px; width: var(--strip, 24px); max-width: 100%; padding: 3px 2px; overflow: hidden; border-radius: 3px;
+  display: flex; align-items: flex-start; justify-content: center;
+  font-size: clamp(10px, calc(var(--box) / 11), 14px); font-weight: 700; line-height: 1.15; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.7); background: rgba(0,0,0,.45);
+  opacity: var(--fan); transition: opacity .2s ease calc(var(--i) * 40ms + 100ms);
 }
-.stack-back[data-side="r"] .stack-label { left: auto; right: 3px; transform: none; }
-.stack-names { display: none; position: absolute; z-index: 30; bottom: calc(100% + 8px); left: 50%; translate: -50% 0; flex-direction: column; gap: 1px; width: max-content; max-width: 150px; padding: 4px 8px; border-radius: 6px; background: #2c1a0f; color: #fff; font-size: 11px; box-shadow: 0 2px 8px rgba(0,0,0,.5); opacity: var(--fan); pointer-events: none; }
+.shelf-stack[data-dir="1"] .stack-label { right: 3px; }
+.shelf-stack[data-dir="-1"] .stack-label { left: 3px; }
+.stack-label > span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 100%; }
+.shelf-stack[data-wide] .stack-label > span { writing-mode: horizontal-tb; transform: none; white-space: normal; text-align: center; overflow-wrap: anywhere; }
 .shelf-wrap { overflow-x: clip; }
 /* game detail: sticky right column on wide screens, slide-up sheet on phones */
 .game-sheet { position: fixed; z-index: 45; left: 0; right: 0; bottom: 0; max-height: 52vh; overflow: auto; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.3); animation: sheet-up .28s cubic-bezier(.2, .8, .3, 1); }
@@ -153,10 +156,7 @@ a:hover > .game-box, a:focus-visible > .game-box { transform: translateY(-8px) r
   .shelf-stack[data-selected] { --fan: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .stack-fan, .stack-back, .stack-label, .shelf-stack > .game-box { transition: none !important; }
-  .stack-fan { transform: none; }
-  .stack-back { transform: none; opacity: calc(1 - clamp(0, var(--i) - 2, 1)); }
-  .stack-label { display: none; }
-  .stack-names { display: flex; }
+  .stack-back, .stack-label, .shelf-stack > .game-box { transition: none !important; }
+  .stack-back { transform: translate(calc((1 - var(--fan)) * (var(--i) + 1) * var(--u) * .9 + var(--fan) * var(--dir) * (var(--i) + 1) * var(--step)), calc((1 - var(--fan)) * (var(--i) + 1) * var(--u) * -1)); }
 }
 .stack-badge { position: absolute; z-index: 10; right: -8px; bottom: 22px; min-width: 24px; padding: 1px 6px; border-radius: 999px; background: #b4532a; color: #fff; font-size: 11px; font-weight: 700; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.5); }

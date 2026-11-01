@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { after } from "next/server";
-import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { appUrl, safeEqual } from "./auth";
 import { dueDaysWithin } from "./chores";
@@ -69,7 +69,7 @@ export async function buildDesired(now: Date, includeChores: boolean): Promise<M
   const [stays, users, rooms, events, overrides, blocks, choreRows, comps] = await Promise.all([
     db.select().from(schema.stays).where(eq(schema.stays.status, "approved")),
     db.select().from(schema.users),
-    db.select().from(schema.rooms),
+    db.select().from(schema.rooms).where(ne(schema.rooms.kind, "space")).then((r) => r as import("@/lib/data").Room[]),
     db.select().from(schema.events).where(eq(schema.events.status, "confirmed")),
     db.select().from(schema.eventOccurrenceOverrides),
     db.select().from(schema.hostAvailability),

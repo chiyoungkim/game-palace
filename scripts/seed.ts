@@ -17,7 +17,7 @@ async function main() {
   }
   if (force) {
     await db.execute(
-      sql`TRUNCATE bgg_refresh_runs, calendar_sync_log, calendar_outbox, calendar_event_links, calendar_connections, poll_votes, poll_invitees, poll_options, polls, app_errors, backups, grocery_items, grocery_lists, meal_plan_entries, recipes, guest_favorites, house_guide_sections, notifications, request_comments, event_rsvps, user_actions, game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
+      sql`TRUNCATE chore_checklist_progress, bgg_refresh_runs, calendar_sync_log, calendar_outbox, calendar_event_links, calendar_connections, poll_votes, poll_invitees, poll_options, polls, app_errors, backups, grocery_items, grocery_lists, meal_plan_entries, recipes, guest_favorites, house_guide_sections, notifications, request_comments, event_rsvps, user_actions, game_requests, event_games, event_attendees, cleaning_tasks, stay_change_requests, stays, events, host_availability, linen_sets, supply_items, games, rooms, users, settings RESTART IDENTITY CASCADE`,
     );
   }
 

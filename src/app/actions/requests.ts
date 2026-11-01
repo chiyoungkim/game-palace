@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
-import { loadHouse } from "@/lib/data";
+import { isSpaceId, loadHouse } from "@/lib/data";
 import { checkbox, idField, optStr, parseForm, requireAdmin, type ActionState } from "@/lib/forms";
 import { changeWarnings, stayWarnings } from "@/lib/inbox";
 import { notifyUser } from "@/lib/notify";
@@ -62,6 +62,7 @@ async function approveStayCore(id: number, o: { roomId: number | null; override:
   if (!roomId && stay.staysElsewhere && stay.elsewhereLabel) roomId = await ensureExternalRoom(stay.elsewhereLabel, stay.elsewhereAddress);
   if (!roomId && stay.preferredRoomId) roomId = stay.preferredRoomId;
   if (!roomId) return { error: "Choose a room first (a house room, or an external place)." };
+  if (await isSpaceId(roomId)) return { error: "That is a space, not a bookable room." };
   const house2 = roomId && !house.roomById.has(roomId) ? await loadHouse() : house;
   const warnings = stayWarnings(house2, stay, roomId);
   if (hasBlock(warnings)) return { error: "Cannot approve: " + warnings.filter((w) => w.severity === "block").map((w) => w.message).join(" ") };

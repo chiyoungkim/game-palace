@@ -2,6 +2,7 @@ import { requireAdminPage } from "@/lib/authz";
 import { deleteRoom, moveRoom } from "@/app/actions/people";
 import { ConfirmButton } from "@/components/client";
 import { RoomsAccordion, type RoomCardItem } from "@/components/RoomsAccordion";
+import { SPACE_TYPES } from "@/lib/space-types";
 import { Badge, Hidden, PageHeader } from "@/components/ui";
 import { getDb, schema } from "@/db";
 import { VISIBILITY_LABEL } from "@/lib/room-access";
@@ -15,8 +16,10 @@ export default async function RoomsPage() {
   const people = house.users.filter((u) => u.role !== "admin" && !u.disabled).map((u) => ({ id: u.id, name: u.name }));
   const tz = house.settings.timezone;
   const now = new Date();
-  const items: RoomCardItem[] = house.rooms.map((r) => {
-    const sameKind = house.rooms.filter((x) => x.kind === r.kind);
+  const choreRows = await (await getDb()).select({ roomId: schema.chores.roomId, active: schema.chores.active, checklist: schema.chores.checklist }).from(schema.chores);
+  const choresIn = (id: number) => choreRows.filter((c) => c.active && (c.roomId === id || (c.roomId == null && c.checklist.some((i) => i.spaceId === id)))).length;
+  const items: RoomCardItem[] = [...house.rooms, ...house.spaces].map((r) => {
+    const sameKind = [...house.rooms, ...house.spaces].filter((x) => x.kind === r.kind);
     const pos = sameKind.findIndex((x) => x.id === r.id);
     const ext = r.kind === "external";
     const used = house.stays.some((s) => s.roomId === r.id);
@@ -24,10 +27,18 @@ export default async function RoomsPage() {
     return {
       id: `r${r.id}`,
       room: {
-        id: r.id, kind: r.kind, locationLabel: r.locationLabel ?? "", address: r.address ?? "", hostContact: r.hostContact ?? "", link: r.link ?? "", detailsVisibility: r.detailsVisibility, viewerIds: viewerRows.filter((v) => v.roomId === r.id).map((v) => v.userId), name: r.name, sleeps: r.sleeps, bedDescription: r.bedDescription ?? "", bathroom: r.bathroom ?? "", notes: r.notes ?? "",
+        id: r.id, kind: r.kind, floor: r.floor ?? "", spaceType: r.spaceType ?? "", linkedSpaceIds: r.linkedSpaceIds, turnoverChecklist: (r.turnoverChecklist ?? []).join("\n"), locationLabel: r.locationLabel ?? "", address: r.address ?? "", hostContact: r.hostContact ?? "", link: r.link ?? "", detailsVisibility: r.detailsVisibility, viewerIds: viewerRows.filter((v) => v.roomId === r.id).map((v) => v.userId), name: r.name, sleeps: r.sleeps, bedDescription: r.bedDescription ?? "", bathroom: r.bathroom ?? "", notes: r.notes ?? "",
         dogFriendly: r.dogFriendly, active: r.active,
       },
-      summary: (
+      summary: r.kind === "space" ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="space-summary">
+          <span aria-hidden="true" className="text-lg">{(SPACE_TYPES[r.spaceType ?? "other"] ?? SPACE_TYPES.other)[0]}</span>
+          <span className="font-semibold text-walnut">{r.name}</span>
+          {r.floor && <span className="text-sm text-muted">{r.floor}</span>}
+          <span className="text-sm text-muted">{choresIn(r.id)} active chore{choresIn(r.id) === 1 ? "" : "s"}</span>
+          {!r.active && <Badge tone="skipped">inactive</Badge>}
+        </div>
+      ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-semibold text-walnut">{r.name}</span>
@@ -68,8 +79,8 @@ export default async function RoomsPage() {
   });
   return (
     <>
-      <PageHeader title="Rooms" subtitle="Order here is the row order on the calendar." />
-      <RoomsAccordion items={items} people={people} />
+      <PageHeader title="Rooms" subtitle="Guest rooms are bookable and form the calendar rows. Spaces (kitchen, bathrooms, yard…) hold chores and are never bookable." />
+      <RoomsAccordion items={items} people={people} spaces={house.spaces.map((sp) => ({ id: sp.id, name: sp.name, floor: sp.floor ?? "" }))} />
     </>
   );
 }

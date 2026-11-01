@@ -1,3 +1,4 @@
+import { dayKey } from "../time";
 import type { RuleSettings } from "./types";
 
 const HOUR = 3600_000;
@@ -23,6 +24,26 @@ export interface CleaningRoom {
   name: string;
   /** External rooms (a friend's place, an Airbnb) never get cleaning tasks. */
   kind?: "house" | "external";
+  /** per-room override of the default turnover checklist (null/undefined = default) */
+  turnoverChecklist?: string[] | null;
+  /** spaces (e.g. its bathroom) whose turnover checklist rides along with this room's turnover */
+  linkedSpaceIds?: number[];
+}
+export interface CleaningSpace {
+  id: number;
+  name: string;
+  floor?: string | null;
+  spaceType?: string | null;
+  turnoverChecklist?: string[] | null;
+}
+/** Editable checklists (Settings); null/undefined = the built-in defaults. */
+export interface ChecklistConfig {
+  turnover?: string[] | null;
+  preArrival?: string[] | null;
+  space?: string[] | null;
+  spaces?: CleaningSpace[];
+  /** day boundary for "same bathroom, same day" */
+  tz?: string;
 }
 export interface CleaningSupply {
   id: number;
@@ -53,7 +74,17 @@ export const TURNOVER_CHECKLIST = [
   "Vacuum",
   "Restock towels and toiletries",
 ];
+export const SPACE_TURNOVER_CHECKLIST = ["Clean toilet", "Wipe sink and mirror", "Clean shower or tub", "Replace towels", "Empty trash", "Wash floor"];
 export const RESET_CHECKLIST = ["Dust surfaces", "Air out the room", "Check the bed is made", "Put towels out"];
+/** A checklist entry that starts with "## " is a section heading, not a tickable item. */
+export const HEADING_PREFIX = "## ";
+export const isHeadingItem = (item: string) => item.startsWith(HEADING_PREFIX);
+const TYPE_LABEL: Record<string, string> = { bathroom: "Bathroom", kitchen: "Kitchen", living: "Living area", bedroom: "Bedroom", outdoor: "Outdoor", utility: "Utility" };
+/** "Bathroom (upstairs)" when the space has a type and a floor, else its name. */
+export function spaceHeading(s: CleaningSpace): string {
+  const t = s.spaceType ? TYPE_LABEL[s.spaceType] : undefined;
+  return `${HEADING_PREFIX}${t && s.floor ? `${t} (${s.floor.toLowerCase()})` : s.name}`;
+}
 export const POST_EVENT_CHECKLIST = ["Dishes", "Wipe tables", "Floors", "Trash", "Recycling"];
 
 /** One-off events keep their original key; occurrences of a series add the occurrence's original start. */
@@ -71,15 +102,34 @@ export function generateCleaningTasks(
   settings: Pick<RuleSettings, "emptyRoomResetDays">,
   supplies: CleaningSupply[] = [],
   now: Date = new Date(0),
+  config: ChecklistConfig = {},
 ): TaskDraft[] {
   const drafts: TaskDraft[] = [];
   const roomName = new Map(rooms.map((r) => [r.id, r.name]));
   const externalRooms = new Set(rooms.filter((r) => r.kind === "external").map((r) => r.id));
+  const spaceById = new Map((config.spaces ?? []).map((sp) => [sp.id, sp]));
+  const tz = config.tz ?? "UTC";
+  const shared = new Set<string>(); // "<space>|<day>": a shared bathroom is listed once per day
+  const defaultTurnover = config.turnover?.length ? config.turnover : TURNOVER_CHECKLIST;
+  const defaultReset = config.preArrival?.length ? config.preArrival : RESET_CHECKLIST;
   const stays = [...approvedStays].sort((a, b) => a.arriveAt.getTime() - b.arriveAt.getTime() || a.id - b.id);
+  const turnoverChecklistFor = (room: CleaningRoom | undefined, departAt: Date): string[] => {
+    const items = [...(room?.turnoverChecklist?.length ? room.turnoverChecklist : defaultTurnover)];
+    for (const id of room?.linkedSpaceIds ?? []) {
+      const sp = spaceById.get(id);
+      if (!sp) continue;
+      const key = `${id}|${dayKey(departAt, tz)}`;
+      if (shared.has(key)) continue;
+      shared.add(key);
+      items.push(spaceHeading(sp), ...(sp.turnoverChecklist?.length ? sp.turnoverChecklist : config.space?.length ? config.space : SPACE_TURNOVER_CHECKLIST));
+    }
+    return items;
+  };
 
   for (const stay of stays) {
     if (stay.roomId == null || externalRooms.has(stay.roomId)) continue;
     const name = roomName.get(stay.roomId) ?? `Room ${stay.roomId}`;
+    const room = rooms.find((r) => r.id === stay.roomId);
     const sameRoom = stays.filter((s) => s.roomId === stay.roomId && s.id !== stay.id);
 
     // Turnover + laundry at departure
@@ -96,7 +146,7 @@ export function generateCleaningTasks(
       eventId: null,
       dueAt: stay.departAt,
       urgent,
-      checklist: [...TURNOVER_CHECKLIST],
+      checklist: turnoverChecklistFor(room, stay.departAt),
     });
     drafts.push({
       autoKey: `laundry:stay:${stay.id}`,
@@ -125,7 +175,7 @@ export function generateCleaningTasks(
         eventId: null,
         dueAt: new Date(stay.arriveAt.getTime() - DAY),
         urgent: false,
-        checklist: [...RESET_CHECKLIST],
+        checklist: [...defaultReset],
       });
     }
   }

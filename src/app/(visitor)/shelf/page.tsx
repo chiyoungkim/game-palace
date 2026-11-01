@@ -2,6 +2,7 @@ import Link from "next/link";
 import { cancelGameRequest } from "@/app/actions/portal";
 import { BggCredit, Bookshelf, playersLabel } from "@/components/Bookshelf";
 import { ConfirmButton } from "@/components/client";
+import { SheetDismiss } from "@/components/SheetDismiss";
 import { GameBox } from "@/components/GameBox";
 import { GameRequestForm } from "@/components/GameRequestForm";
 import { Badge } from "@/components/ui";
@@ -47,6 +48,7 @@ export default async function Shelf({ searchParams }: { searchParams: Promise<{ 
       <div className="game-split" data-has-panel={selected ? "" : undefined}>
       {selected && (
         <aside className="card game-sheet game-sheet-visitor p-4" data-testid="game-panel">
+          <SheetDismiss closeHref="/shelf" />
           <div className="flex gap-4">
             <div className="w-24 shrink-0"><GameBox name={selected.name} kind={selected.kind} imageUrl={selected.imageUrl} players={playersLabel(selected)} /></div>
             <div>

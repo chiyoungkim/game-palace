@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { completeChore, skipChore, snoozeChore } from "@/app/actions/chores";
+import { completeChore, skipChore, snoozeChore, toggleChoreItem } from "@/app/actions/chores";
 import { setTaskStatus } from "@/app/actions/house";
+import { ChoreDone } from "@/components/ChoreDone";
 import { ConfirmButton } from "@/components/client";
 import { Hidden } from "@/components/ui";
 import { fmtKey } from "@/lib/chores";
@@ -38,15 +39,35 @@ export function TodoRow({ item, assignee, compact = false }: { item: TodoItem; a
               {item.conflict.suggestedDay ? `Guests are staying on ${fmtKey(item.dueDay)}. Next free day: ${fmtKey(item.conflict.suggestedDay)}.` : "Guests are staying, and no free day in the next 60 days."}
             </p>
           )}
+          {item.kind === "chore" && item.checklist.length > 0 && (() => {
+            const done = new Set(item.doneIds);
+            const n = item.checklist.filter((c) => done.has(c.id)).length;
+            return (
+              <details className="mt-1" open={n > 0 && n < item.checklist.length} data-testid="chore-checklist">
+                <summary className="cursor-pointer text-xs font-medium text-brand" data-testid="chore-progress">Checklist {n}/{item.checklist.length}</summary>
+                <ul className="mt-1 grid gap-x-4 sm:grid-cols-2">
+                  {item.checklist.map((c) => (
+                    <li key={c.id}>
+                      <form action={toggleChoreItem}>
+                        <Hidden name="id" value={item.id} />
+                        <input type="hidden" name="occurrence" value={item.dueDay} />
+                        <input type="hidden" name="itemId" value={c.id} />
+                        <button className="flex min-h-9 w-full items-center gap-2 rounded text-left text-sm hover:bg-black/5" aria-pressed={done.has(c.id)}>
+                          <span aria-hidden className={`grid size-5 shrink-0 place-items-center rounded border ${done.has(c.id) ? "border-moss bg-moss text-white" : "border-line bg-white"}`}>{done.has(c.id) ? "✓" : ""}</span>
+                          <span className={done.has(c.id) ? "text-muted line-through" : ""}>{c.text}</span>
+                        </button>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            );
+          })()}
           {!compact && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {item.kind === "chore" ? (
                 <>
-                  <form action={completeChore}>
-                    <Hidden name="id" value={item.id} />
-                    <input type="hidden" name="forDate" value={item.dueDay} />
-                    <button className="btn btn-primary btn-sm" aria-label={`Done: ${item.title}`}>Done</button>
-                  </form>
+                  <ChoreDone id={item.id} dueDay={item.dueDay} title={item.title} total={item.checklist.length} done={item.doneIds.filter((d) => item.checklist.some((c) => c.id === d)).length} />
                   <details className="relative">
                     <summary className="btn btn-sm cursor-pointer list-none">Done + note</summary>
                     <form action={completeChore} className="absolute left-0 z-10 mt-1 w-64 space-y-2 rounded-lg border border-line bg-white p-3 shadow-lg">

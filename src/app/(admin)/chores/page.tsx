@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { deleteChore, deleteChoreCompletion, unsnoozeChore } from "@/app/actions/chores";
+import { createSpacesFromAreas, deleteChore, deleteChoreCompletion, unsnoozeChore } from "@/app/actions/chores";
 import { ConfirmButton } from "@/components/client";
 import { ChoresAll, type ChoreCardItem, type ChoreFormValues } from "@/components/ChoresAll";
 import { Initial, TodoRow } from "@/components/TodoRow";
 import { Empty, Hidden, PageHeader, Section } from "@/components/ui";
 import { requireAdminPage } from "@/lib/authz";
+import { coveredRoomIds } from "@/lib/chore-checklist";
 import { describeSchedule, fmtKey } from "@/lib/chores";
 import { loadChores, type TodoGroup, type TodoItem } from "@/lib/chores-data";
 import { fmt } from "@/lib/time";
@@ -25,7 +26,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
 
   return (
     <>
-      <PageHeader title="Chores" subtitle="House maintenance and recurring jobs. Only admins can see this." />
+      <PageHeader title="Chores" subtitle="House maintenance and recurring jobs. Only admins can see this." actions={<Link className="btn" href="/chores/import">Import a list</Link>} />
       <nav className="mb-4 flex gap-1 border-b border-line" aria-label="Chores sections">
         {TABS.map(([key, label]) => (
           <Link key={key} href={href(key)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === key ? "border-brand text-brand" : "border-transparent text-muted hover:text-walnut"}`} aria-current={tab === key ? "page" : undefined}>{label}</Link>
@@ -71,20 +72,21 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
       })()}
 
       {tab === "all" && (() => {
-        const areas = [...new Set(data.chores.map((c) => c.area).filter((a): a is string => !!a))].sort();
+        const legacy = [...new Set(data.chores.filter((c) => !c.roomId && c.area?.trim()).map((c) => c.area!.trim()))].sort();
+        const roomNameOf = new Map(data.rooms.map((r) => [r.id, r.name]));
         const items: ChoreCardItem[] = data.states.map((s) => {
           const c = s.chore;
           const values: ChoreFormValues = {
             id: c.id, title: c.title, description: c.description ?? "", area: c.area ?? "", roomId: c.roomId, category: c.category, assigneeUserId: c.assigneeUserId,
             scheduleType: c.scheduleType, recurrence: c.recurrence ?? "weekly", weekdays: c.weekdays, intervalCount: c.intervalCount, intervalUnit: c.intervalUnit ?? "days",
             dayOfMonth: c.dayOfMonth, weekOfMonth: c.weekOfMonth, monthOfYear: c.monthOfYear, startDate: c.startDate ?? "", dueDate: c.dueDate ?? "", activeMonths: c.activeMonths,
-            estimatedMinutes: c.estimatedMinutes, avoidWhenGuests: c.avoidWhenGuests, active: c.active, notes: c.notes ?? "",
+            estimatedMinutes: c.estimatedMinutes, avoidWhenGuests: c.avoidWhenGuests, active: c.active, notes: c.notes ?? "", checklist: c.checklist,
           };
           const next = !c.active ? "inactive" : s.due.state === "done" ? "done" : s.due.dueDay ? `${s.due.state === "overdue" ? "overdue since" : "next"} ${fmtKey(s.due.dueDay)}` : "";
           const assignee = nameOf(c.assigneeUserId);
           return {
             id: `c${c.id}`,
-            area: c.area ?? "No area",
+            area: c.roomId && roomNameOf.get(c.roomId) ? (roomNameOf.get(c.roomId) as string) : coveredRoomIds(null, c.checklist).length > 1 ? "Several rooms" : c.area?.trim() ? `Legacy area: ${c.area.trim()}` : "Not tied to a room",
             values,
             summary: (
               <div className="flex items-start gap-2">
@@ -97,14 +99,28 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                     {s.due.state === "snoozed" && <span className="badge bg-muted/15 text-muted">snoozed</span>}
                     {c.avoidWhenGuests && <span title="Avoid when guests are staying" aria-label="Avoid when guests are staying">🙈</span>}
                   </div>
-                  <p className="truncate text-sm text-muted">{describeSchedule(c)}{next ? ` · ${next}` : ""}</p>
+                  <p className="truncate text-sm text-muted">{describeSchedule(c)}{next ? ` · ${next}` : ""}{c.checklist.length ? ` · ${c.checklist.length} item${c.checklist.length === 1 ? "" : "s"}` : ""}{!c.roomId && coveredRoomIds(null, c.checklist).length > 1 ? ` · ${coveredRoomIds(null, c.checklist).map((id) => roomNameOf.get(id)).filter(Boolean).join(", ")}` : ""}</p>
                 </div>
               </div>
             ),
             deleteForm: <form action={deleteChore}><Hidden name="id" value={c.id} /><ConfirmButton message={`Delete ${c.title} and its history?`}>Delete chore</ConfirmButton></form>,
           };
         });
-        return <ChoresAll items={items} options={{ areas, rooms: data.rooms.map((r) => ({ id: r.id, name: r.name })), admins: data.admins.map((a) => ({ id: a.id, name: a.name })) }} />;
+        return (
+          <>
+            {legacy.length > 0 && (
+              <div className="card mb-4 border-amber/50 p-3 text-sm" data-testid="legacy-areas">
+                <p className="font-medium text-walnut">{legacy.length} chore area{legacy.length === 1 ? "" : "s"} still use the old free-text label: {legacy.join(", ")}.</p>
+                <form action={createSpacesFromAreas} className="mt-2 flex flex-wrap items-center gap-2">
+                  <input type="hidden" name="confirm" value="yes" />
+                  <ConfirmButton message={`Create a space for each of these areas (${legacy.join(", ")}) and move their chores onto them?`} className="btn btn-sm">Create spaces from areas</ConfirmButton>
+                  <span className="text-xs text-muted">Nothing changes until you confirm. You can also reassign chores one by one.</span>
+                </form>
+              </div>
+            )}
+            <ChoresAll items={items} options={{ areas: [], rooms: data.rooms.filter((r) => r.kind !== "external").map((r) => ({ id: r.id, name: r.name, kind: r.kind as "house" | "space", floor: r.floor })), admins: data.admins.map((a) => ({ id: a.id, name: a.name })) }} />
+          </>
+        );
       })()}
 
       {tab === "history" && (() => {

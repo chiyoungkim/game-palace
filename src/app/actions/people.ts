@@ -129,7 +129,11 @@ export async function deletePerson(_prev: ActionState, fd: FormData): Promise<Ac
 const roomForm = z.object({
   id: idField,
   name: reqStr("Name"),
-  kind: z.enum(["house", "external"]).default("house"),
+  kind: z.enum(["house", "external", "space"]).default("house"),
+  floor: optStr,
+  spaceType: z.enum(["bathroom", "kitchen", "living", "bedroom", "outdoor", "utility", "other"]).optional().catch(undefined),
+  linkedSpaceIds: z.preprocess((v) => [v ?? []].flat().map(Number).filter((n) => Number.isInteger(n) && n > 0), z.array(z.number())),
+  turnoverChecklist: optStr,
   // required for house rooms; optional for external ones (blank = unknown/unlimited)
   sleeps: optInt,
   locationLabel: optStr,
@@ -151,12 +155,25 @@ export async function saveRoom(_prev: ActionState, fd: FormData): Promise<Action
   if (!parsed.ok) return { error: parsed.error };
   const { id, viewerIds, ...rest } = parsed.data;
   if (rest.sleeps != null && rest.sleeps < 1) return { error: "Sleeps must be at least 1." };
+  const checklist = (rest.turnoverChecklist ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (rest.kind === "space") rest.sleeps = null;
   if (rest.kind === "house" && rest.sleeps == null) return { error: "Sleeps is required for rooms in the house." };
   if (rest.kind === "external" && !rest.locationLabel) return { error: "Add a short public label, like \"Mia's place\". It is what friends will see." };
   if (rest.link && !/^https?:\/\//i.test(rest.link)) return { error: "The link should start with http:// or https://" };
   // external-only fields are dropped for house rooms
-  const values = rest.kind === "house" ? { ...rest, locationLabel: null, address: null, hostContact: null, link: null } : rest;
   const db = await getDb();
+  let linked: number[] = [];
+  if (rest.kind === "house" && rest.linkedSpaceIds.length) {
+    const found = await db.select({ id: schema.rooms.id }).from(schema.rooms).where(and(inArray(schema.rooms.id, rest.linkedSpaceIds), eq(schema.rooms.kind, "space")));
+    linked = found.map((f) => f.id);
+  }
+  const common = { floor: rest.floor, spaceType: rest.kind === "space" ? (rest.spaceType ?? "other") : null, linkedSpaceIds: linked, turnoverChecklist: rest.kind !== "external" && checklist.length ? checklist : null };
+  const { turnoverChecklist: _t, linkedSpaceIds: _l, floor: _f, spaceType: _s, ...plain } = rest;
+  void _t; void _l; void _f; void _s;
+  const values =
+    rest.kind === "house" ? { ...plain, ...common, locationLabel: null, address: null, hostContact: null, link: null }
+    : rest.kind === "space" ? { ...plain, ...common, locationLabel: null, address: null, hostContact: null, link: null, bedDescription: null, bathroom: null, dogFriendly: false }
+    : { ...plain, ...common, floor: null, linkedSpaceIds: [] as number[] };
   let roomId = id;
   if (id) {
     await db.update(schema.rooms).set(values).where(eq(schema.rooms.id, id));

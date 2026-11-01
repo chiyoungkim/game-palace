@@ -1,5 +1,5 @@
 import { loadOpenPolls } from "./polls-data";
-import { asc, desc, eq } from "drizzle-orm";
+import { asc, desc, eq, ne } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import type { SessionUser } from "./authz";
 import { monthAvailability, type AvOptions, type DayStatus } from "./availability";
@@ -142,7 +142,7 @@ export async function loadGuide(viewer: Viewer, now: Date): Promise<GuideItem[]>
   const [sections, stays, rooms] = await Promise.all([
     db.select().from(schema.houseGuideSections).orderBy(asc(schema.houseGuideSections.sortOrder), asc(schema.houseGuideSections.id)),
     db.select().from(schema.stays),
-    db.select().from(schema.rooms),
+    db.select().from(schema.rooms).where(ne(schema.rooms.kind, "space")).then((r) => r as import("@/lib/data").Room[]),
   ]);
   const houseIds = new Set(rooms.filter((r) => r.kind === "house").map((r) => r.id));
   return sections.filter((s) => canSeeGuideSection(viewer, s, stays, houseIds, now)).map((s) => ({ id: s.id, title: s.title, body: s.body, visibility: s.visibility }));

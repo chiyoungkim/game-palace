@@ -1,11 +1,14 @@
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { getDb, schema } from "@/db";
 import type { CheckContext, StayLike } from "@/lib/rules";
 
 export type Settings = typeof schema.settings.$inferSelect;
 export type User = typeof schema.users.$inferSelect;
-export type Room = typeof schema.rooms.$inferSelect;
+export type AnyRoom = typeof schema.rooms.$inferSelect;
+/** A bookable room (spaces never reach code that takes a Room). */
+export type Room = Omit<AnyRoom, "kind"> & { kind: "house" | "external" };
+export type Space = Omit<AnyRoom, "kind"> & { kind: "space" };
 export type Stay = typeof schema.stays.$inferSelect;
 export type HostBlock = typeof schema.hostAvailability.$inferSelect;
 export type EventRow = typeof schema.events.$inferSelect;
@@ -27,7 +30,7 @@ export async function ensureSettings(): Promise<Settings> {
 export async function loadHouse() {
   const db = await getDb();
   const settings = await ensureSettings();
-  const [rooms, users, stays, availability, events, supplies, overrides] = await Promise.all([
+  const [allRooms, users, stays, availability, events, supplies, overrides] = await Promise.all([
     db.select().from(schema.rooms).orderBy(asc(schema.rooms.sortOrder), asc(schema.rooms.id)),
     db.select().from(schema.users).orderBy(asc(schema.users.name)),
     db.select().from(schema.stays).orderBy(asc(schema.stays.arriveAt)),
@@ -36,9 +39,13 @@ export async function loadHouse() {
     db.select().from(schema.supplyItems).orderBy(asc(schema.supplyItems.name)),
     db.select().from(schema.eventOccurrenceOverrides),
   ]);
+  // spaces (kitchen, bathrooms, yard…) are never bookable: every consumer of `rooms` is automatically space-free
+  const rooms = allRooms.filter((r) => r.kind !== "space") as Room[];
+  const spaces = allRooms.filter((r) => r.kind === "space") as Space[];
   return {
     settings,
     rooms,
+    spaces,
     users,
     stays,
     availability,
@@ -47,9 +54,18 @@ export async function loadHouse() {
     supplies,
     userById: new Map(users.map((u) => [u.id, u])),
     roomById: new Map(rooms.map((r) => [r.id, r])),
+    spaceById: new Map(spaces.map((r) => [r.id, r])),
   };
 }
 export type House = Awaited<ReturnType<typeof loadHouse>>;
+
+/** True when the id is a space (kitchen, bathroom…): spaces can never be booked. */
+export async function isSpaceId(id: number | null | undefined): Promise<boolean> {
+  if (id == null) return false;
+  const db = await getDb();
+  const r = (await db.select({ kind: schema.rooms.kind }).from(schema.rooms).where(eq(schema.rooms.id, id)))[0];
+  return r?.kind === "space";
+}
 
 export const partySizeOf = (s: Pick<Stay, "partnerGuestId">) => (s.partnerGuestId ? 2 : 1);
 

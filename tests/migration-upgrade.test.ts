@@ -446,7 +446,44 @@ describe("BGG refresh + locks migration (0012) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0012 are additive", () => {
+describe("spaces + checklists migration (0013) on a populated database", () => {
+  it("keeps rooms as guest rooms, chores with an empty checklist, and the new table and enum value work", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(13) }); // production as of 0012
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into rooms (name, kind, sleeps, sort_order) values ('Blue room', 'house', 2, 0), ('Mia place', 'external', null, 1);
+      insert into chores (title, area) values ('Clean gutters', 'Outside'), ('Wipe counters', 'Kitchen');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(14) });
+    const rooms = (await client.query<{ name: string; kind: string; floor: string | null; space_type: string | null; linked_space_ids: number[]; turnover_checklist: unknown }>("select * from rooms order by id")).rows;
+    expect(rooms.map((r) => [r.name, r.kind])).toEqual([["Blue room", "house"], ["Mia place", "external"]]);
+    expect(rooms.every((r) => r.floor == null && r.space_type == null && r.linked_space_ids.length === 0 && r.turnover_checklist == null)).toBe(true);
+    const chores = (await client.query<{ title: string; area: string; checklist: unknown[] }>("select * from chores order by id")).rows;
+    expect(chores.map((c) => [c.title, c.area, c.checklist])).toEqual([["Clean gutters", "Outside", []], ["Wipe counters", "Kitchen", []]]);
+    const st = (await client.query<{ turnover_checklist: unknown; pre_arrival_checklist: unknown; space_turnover_checklist: unknown }>("select * from settings")).rows[0];
+    expect([st.turnover_checklist, st.pre_arrival_checklist, st.space_turnover_checklist]).toEqual([null, null, null]);
+    await client.exec("insert into rooms (name, kind, floor, space_type) values ('Upstairs bathroom', 'space', 'Upstairs', 'bathroom')");
+    await client.exec("insert into chore_checklist_progress (chore_id, occurrence_key, item_id) values (1, '2026-11-07', 'a')");
+    await expect(client.exec("insert into chore_checklist_progress (chore_id, occurrence_key, item_id) values (1, '2026-11-07', 'a')")).rejects.toThrow();
+    await client.exec("delete from chores where id = 1");
+    expect((await client.query("select * from chore_checklist_progress")).rows).toHaveLength(0);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0013 are additive", () => {
+  it("0013 only adds an enum value, a table, columns and foreign keys", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0013_spaces_checklists.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts.every((x) => /^(ALTER TYPE "public"\."room_kind" ADD VALUE|CREATE TABLE|ALTER TABLE "\w+" ADD (COLUMN|CONSTRAINT))/.test(x))).toBe(true);
+    expect(stmts).toHaveLength(12);
+  });
   it("0012 only creates a table, adds columns, and switches sync on for games that already have a BGG id", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0012_bgg_refresh_locks.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -454,7 +491,7 @@ describe("migrations 0002-0012 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

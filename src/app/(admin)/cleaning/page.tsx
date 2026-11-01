@@ -5,6 +5,7 @@ import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import { Badge, Check, Empty, Field, Hidden, PageHeader, Section } from "@/components/ui";
 import { getDb, schema } from "@/db";
 import { loadHouse, type Task } from "@/lib/data";
+import { HEADING_PREFIX, isHeadingItem } from "@/lib/rules/cleaning";
 import { fmt, startOfDayTz } from "@/lib/time";
 import { fmtShort } from "@/lib/format";
 
@@ -83,7 +84,9 @@ export default async function CleaningPage({ searchParams }: { searchParams: Pro
                       </div>
                       {t.checklist.length > 0 && (
                         <ul className="mt-2 grid gap-x-4 sm:grid-cols-2">
-                          {t.checklist.map((item, i) => (
+                          {t.checklist.map((item, i) => isHeadingItem(item) ? (
+                            <li key={i} className="col-span-full mt-2 text-xs font-semibold uppercase tracking-wide text-muted" data-testid="checklist-heading">{item.slice(HEADING_PREFIX.length)}</li>
+                          ) : (
                             <li key={i}>
                               <form action={toggleChecklist}>
                                 <Hidden name="id" value={t.id} />

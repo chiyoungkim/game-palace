@@ -43,7 +43,7 @@ export const choreCategory = pgEnum("chore_category", ["cleaning", "maintenance"
 export const choreScheduleType = pgEnum("chore_schedule_type", ["fixed", "after_completion", "one_off"]);
 export const choreRecurrence = pgEnum("chore_recurrence", ["daily", "weekly", "every_n_weeks", "monthly_by_date", "monthly_by_weekday", "every_n_months", "yearly"]);
 export const choreIntervalUnit = pgEnum("chore_interval_unit", ["days", "weeks", "months"]);
-export const roomKind = pgEnum("room_kind", ["house", "external"]);
+export const roomKind = pgEnum("room_kind", ["house", "external", "space"]);
 export const roomDetailsVisibility = pgEnum("room_details_visibility", ["admins_only", "staying_guests", "everyone_signed_in"]);
 export const guideVisibility = pgEnum("guide_visibility", ["everyone_signed_in", "staying_guests", "admins_only"]);
 export const commentSubject = pgEnum("comment_subject", ["stay", "change", "game", "event", "poll"]);
@@ -65,6 +65,10 @@ export const settings = pgTable("settings", {
   complexityRefreshed: boolean("complexity_refreshed").notNull().default(false),
   /** weekly automatic BGG refresh (daily cron refreshes ~1/7 of synced games); OFF unless the admin turns it on */
   bggWeeklyRefresh: boolean("bgg_weekly_refresh").notNull().default(false),
+  /** editable checklists for generated cleaning tasks; null = built-in defaults */
+  turnoverChecklist: jsonb("turnover_checklist").$type<string[] | null>(),
+  preArrivalChecklist: jsonb("pre_arrival_checklist").$type<string[] | null>(),
+  spaceTurnoverChecklist: jsonb("space_turnover_checklist").$type<string[] | null>(),
   timezone: text("timezone").notNull().default("America/New_York"),
   maxOccupancy: integer("max_occupancy").notNull().default(8),
   maxDogs: integer("max_dogs").notNull().default(2),
@@ -132,6 +136,14 @@ export const rooms = pgTable("rooms", {
   notes: text("notes"),
   sortOrder: integer("sort_order").notNull().default(0),
   active: boolean("active").notNull().default(true),
+  /** spaces (kitchen, bathrooms, yard…): optional grouping label, e.g. "Upstairs" */
+  floor: text("floor"),
+  /** bathroom | kitchen | living | bedroom | outdoor | utility | other */
+  spaceType: text("space_type"),
+  /** guest rooms: the spaces (e.g. a bathroom) whose turnover checklist rides along with this room's turnover */
+  linkedSpaceIds: integer("linked_space_ids").array().notNull().default([]),
+  /** null = use the default turnover checklist from settings */
+  turnoverChecklist: jsonb("turnover_checklist").$type<string[] | null>(),
 });
 
 export const events = pgTable("events", {
@@ -375,7 +387,23 @@ export const chores = pgTable("chores", {
   notes: text("notes"),
   snoozedUntil: ts("snoozed_until"),
   createdAt: ts("created_at").notNull().defaultNow(),
+  /** ordered checklist; progress per occurrence lives in chore_checklist_progress */
+  checklist: jsonb("checklist").$type<{ id: string; text: string; spaceId?: number | null }[]>().notNull().default([]),
 });
+
+/** Which checklist items were ticked for ONE occurrence (occurrenceKey = its due date), so the next occurrence starts clean. */
+export const choreChecklistProgress = pgTable(
+  "chore_checklist_progress",
+  {
+    id: serial("id").primaryKey(),
+    choreId: integer("chore_id").notNull().references(() => chores.id, { onDelete: "cascade" }),
+    occurrenceKey: text("occurrence_key").notNull(),
+    itemId: text("item_id").notNull(),
+    doneAt: ts("done_at").notNull().defaultNow(),
+    doneById: integer("done_by_id").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [unique().on(t.choreId, t.occurrenceKey, t.itemId)],
+);
 
 export const choreCompletions = pgTable("chore_completions", {
   id: serial("id").primaryKey(),

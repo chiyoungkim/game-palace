@@ -158,6 +158,7 @@ describe("authorization (behavioural)", () => {
     const backupsAct = await import("@/app/actions/backups");
     const calAct = await import("@/app/actions/calendar");
     const bggAct = await import("@/app/actions/bgg-refresh");
+    const choresAct = await import("@/app/actions/chores");
     const calls: Promise<unknown>[] = [
       reqs.decideStayRequest(null, fd({ id: "1", decision: "approved" })),
       reqs.decideChangeRequest(null, fd({ id: "1", decision: "approved" })),
@@ -208,6 +209,11 @@ describe("authorization (behavioural)", () => {
       calAct.disconnectGoogleCalendar(),
       calAct.shareGoogleCalendar(null, fd({ email: "ada@example.com" })),
       calAct.setCalendarChores(null, fd({ includeChores: "on" })),
+      choresAct.toggleChoreItem(fd({ id: "1", occurrence: "2026-11-02", itemId: "x" })),
+      choresAct.createSpacesFromAreas(fd({ confirm: "yes" })),
+      choresAct.previewChoreImport("## Kitchen\nweekly: sink", {}),
+      choresAct.commitChoreImport("## Kitchen\nweekly: sink", {}),
+      choresAct.saveChecklistSettings(null, fd({ turnover: "x" })),
       bggAct.refreshFromBgg(),
       bggAct.getBggRefreshStatus(),
       bggAct.setBggWeeklyRefresh(fd({ weekly: "on" })),

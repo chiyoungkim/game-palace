@@ -4,6 +4,7 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from "re
 import { saveChore } from "@/app/actions/chores";
 import { ActionForm, Submit } from "@/components/client";
 import { Check, Field, Hidden } from "@/components/ui";
+import { coveredRoomIds, linesToItems, type ChecklistItem } from "@/lib/chore-checklist";
 import { describeSchedule, type ChoreLike, type ChoreRecurrence, type IntervalUnit, type ScheduleType } from "@/lib/chores";
 
 const Ctx = createContext<{ openId: string | null; setOpenId: (id: string | null) => void }>({ openId: null, setOpenId: () => {} });
@@ -31,12 +32,13 @@ export interface ChoreFormValues {
   avoidWhenGuests: boolean;
   active: boolean;
   notes: string;
+  checklist: ChecklistItem[];
 }
 
 export const blankChore: ChoreFormValues = {
   title: "", description: "", area: "", roomId: null, category: "cleaning", assigneeUserId: null, scheduleType: "fixed", recurrence: "weekly",
   weekdays: [6], intervalCount: null, intervalUnit: "days", dayOfMonth: null, weekOfMonth: 1, monthOfYear: null, startDate: "", dueDate: "",
-  activeMonths: [], estimatedMinutes: null, avoidWhenGuests: false, active: true, notes: "",
+  activeMonths: [], estimatedMinutes: null, avoidWhenGuests: false, active: true, notes: "", checklist: [],
 };
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -54,13 +56,112 @@ export interface ChoreCardItem {
 
 export interface FormOptions {
   areas: string[];
-  rooms: { id: number; name: string }[];
+  rooms: { id: number; name: string; kind: "house" | "space"; floor: string | null }[];
   admins: { id: number; name: string }[];
+}
+
+/** Ordered checklist: add, paste many lines at once, reorder, delete, optional per-item space. "Apply to several spaces" when creating. */
+function ChecklistEditor({ items, onChange, spaces }: { items: ChecklistItem[]; onChange: (i: ChecklistItem[]) => void; spaces: { id: number; name: string }[] }) {
+  const [draft, setDraft] = useState("");
+  const add = (text: string) => {
+    const more = linesToItems(text);
+    if (more.length) onChange([...items, ...more]);
+    setDraft("");
+  };
+  const move = (i: number, d: number) => {
+    const j = i + d;
+    if (j < 0 || j >= items.length) return;
+    const next = [...items];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+  return (
+    <fieldset className="space-y-2 rounded-lg border border-line p-3" data-testid="checklist-editor">
+      <legend className="label px-1">Checklist (optional)</legend>
+      <input type="hidden" name="checklist" value={JSON.stringify(items)} />
+      {items.length > 0 && (
+        <ol className="space-y-1">
+          {items.map((it, i) => (
+            <li key={it.id} className="flex items-center gap-1.5" data-testid="checklist-row">
+              <input className="input min-w-0 flex-1" value={it.text} aria-label={`Item ${i + 1}`} onChange={(e) => onChange(items.map((x) => (x.id === it.id ? { ...x, text: e.target.value } : x)))} />
+              {spaces.length > 0 && (
+                <select className="input w-32 shrink-0 text-xs" aria-label="Item space" value={it.spaceId ?? ""} onChange={(e) => onChange(items.map((x) => (x.id === it.id ? { ...x, spaceId: e.target.value ? Number(e.target.value) : null } : x)))}>
+                  <option value="">No space</option>
+                  {spaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
+                </select>
+              )}
+              <button type="button" className="btn btn-sm" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move item ${i + 1} up`}>↑</button>
+              <button type="button" className="btn btn-sm" onClick={() => move(i, 1)} disabled={i === items.length - 1} aria-label={`Move item ${i + 1} down`}>↓</button>
+              <button type="button" className="btn btn-sm" onClick={() => onChange(items.filter((x) => x.id !== it.id))} aria-label={`Delete item ${i + 1}`}>✕</button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="flex flex-col gap-1.5 sm:flex-row">
+        <textarea className="input min-h-10 flex-1" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add an item, or paste several lines at once" aria-label="New checklist items" data-testid="checklist-draft"
+          onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.includes("\n")) { e.preventDefault(); add(t); } }} />
+        <button type="button" className="btn btn-sm self-start" onClick={() => add(draft)} data-testid="checklist-add">Add</button>
+      </div>
+    </fieldset>
+  );
+}
+
+/** Which rooms/spaces the chore covers: checkboxes grouped by floor. None ticked = not tied to a room. */
+function Where({ v, options, picked, setPicked, mode, setMode, repeat, setRepeat }: { v: ChoreFormValues; options: FormOptions; picked: number[]; setPicked: (p: number[]) => void; mode: "one" | "each"; setMode: (m: "one" | "each") => void; repeat: boolean; setRepeat: (b: boolean) => void }) {
+  const rooms = options.rooms;
+  const groups = useMemo(() => {
+    const m = new Map<string, typeof rooms>();
+    for (const r of rooms) m.set(r.floor?.trim() || "", [...(m.get(r.floor?.trim() || "") ?? []), r]);
+    return [...m.entries()].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+  }, [rooms]);
+  const toggle = (id: number) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+  const several = picked.length > 1;
+  return (
+    <fieldset className="sm:col-span-2" data-testid="chore-where">
+      <legend className="label">Where</legend>
+      <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" className="btn btn-sm" onClick={() => setPicked(rooms.map((r) => r.id))} data-testid="where-all">Select all</button>
+        <button type="button" className="btn btn-sm" onClick={() => setPicked([])} data-testid="where-clear">Clear</button>
+        <span className="text-muted">{picked.length === 0 ? "Not tied to a room" : `${picked.length} selected`}</span>
+      </div>
+      {picked.length === 0 && <p className="mb-1 text-xs text-muted">Not tied to a room: for things like replacing the HVAC filter or taking bins to the curb.{v.area ? ` (Legacy area: “${v.area}”.)` : ""}</p>}
+      <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-line p-2">
+        {groups.map(([floor, list]) => (
+          <div key={floor || "none"}>
+            {groups.length > 1 && <p className="text-xs font-semibold uppercase tracking-wide text-muted">{floor || "Other"}</p>}
+            <div className="grid grid-cols-2 gap-x-3 sm:grid-cols-3">
+              {list.map((r) => (
+                <label key={r.id} className="flex min-h-8 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} className="size-4 accent-brand" /> {r.name}{r.kind === "house" ? <span className="text-xs text-muted">(guest room)</span> : null}
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <input type="hidden" name="roomId" value={picked.length === 1 ? picked[0] : ""} />
+      <input type="hidden" name="area" value={picked.length > 0 ? "" : v.area} />
+      {several && picked.map((id) => <input key={id} type="hidden" name="spaceIds" value={id} />)}
+      {several && (
+        <div className="mt-2 space-y-1 rounded-lg border border-line bg-cream/50 p-2 text-sm" data-testid="where-several">
+          <input type="hidden" name="applyMode" value={v.id ? "one" : mode} />
+          <label className="flex min-h-9 items-center gap-2"><input type="radio" checked={mode === "one" || !!v.id} onChange={() => setMode("one")} className="size-4 accent-brand" /> One chore with a checklist item per room</label>
+          {!v.id && <label className="flex min-h-9 items-center gap-2"><input type="radio" checked={mode === "each"} onChange={() => setMode("each")} className="size-4 accent-brand" /> A separate chore for each room</label>}
+          {(mode === "one" || !!v.id) && (
+            <label className="ml-6 flex min-h-8 items-center gap-2 text-xs"><input type="checkbox" name="repeat" checked={repeat} onChange={(e) => setRepeat(e.target.checked)} className="size-4 accent-brand" /> Repeat each task in every room</label>
+          )}
+        </div>
+      )}
+    </fieldset>
+  );
 }
 
 function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; options: FormOptions; cardId: string }) {
   const { setOpenId } = useContext(Ctx);
   const [v, setV] = useState(values);
+  const [picked, setPicked] = useState<number[]>(() => coveredRoomIds(values.roomId, values.checklist));
+  const [mode, setMode] = useState<"one" | "each">("one");
+  const [repeat, setRepeat] = useState(false);
   const set = <K extends keyof ChoreFormValues>(k: K, val: ChoreFormValues[K]) => setV((p) => ({ ...p, [k]: val }));
   const toggle = (k: "weekdays" | "activeMonths", n: number) => setV((p) => ({ ...p, [k]: p[k].includes(n) ? p[k].filter((x) => x !== n) : [...p[k], n] }));
   const summary = useMemo(() => {
@@ -77,10 +178,7 @@ function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; optio
       {v.id && <Hidden name="id" value={v.id} />}
       <Field label="What needs doing?"><input name="title" className="input" required value={v.title} onChange={(e) => set("title", e.target.value)} placeholder="Change HVAC filter" /></Field>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Area" hint="Pick an existing one or type a new one.">
-          <input name="area" list="chore-areas" className="input" value={v.area} onChange={(e) => set("area", e.target.value)} placeholder="Kitchen, Yard, Basement…" />
-          <datalist id="chore-areas">{options.areas.map((a) => <option key={a} value={a} />)}</datalist>
-        </Field>
+        <Where v={v} options={options} picked={picked} setPicked={setPicked} mode={mode} setMode={setMode} repeat={repeat} setRepeat={setRepeat} />
         <Field label="Category">
           <select name="category" className="input" value={v.category} onChange={(e) => set("category", e.target.value)}>
             <option value="cleaning">Cleaning</option><option value="maintenance">Maintenance</option><option value="seasonal">Seasonal</option><option value="yard">Yard</option><option value="other">Other</option>
@@ -90,12 +188,6 @@ function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; optio
           <select name="assigneeUserId" className="input" value={v.assigneeUserId ?? ""} onChange={(e) => set("assigneeUserId", e.target.value ? Number(e.target.value) : null)}>
             <option value="">Anyone</option>
             {options.admins.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </select>
-        </Field>
-        <Field label="Room (optional)">
-          <select name="roomId" className="input" value={v.roomId ?? ""} onChange={(e) => set("roomId", e.target.value ? Number(e.target.value) : null)}>
-            <option value="">None</option>
-            {options.rooms.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </Field>
         <Field label="Takes about (minutes)"><input type="number" min={1} name="estimatedMinutes" className="input" value={v.estimatedMinutes ?? ""} onChange={(e) => set("estimatedMinutes", e.target.value ? Number(e.target.value) : null)} /></Field>
@@ -188,6 +280,8 @@ function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; optio
         <p className="text-sm font-medium text-walnut" data-testid="chore-schedule-summary">{summary}</p>
       </fieldset>
 
+      <ChecklistEditor items={v.checklist} onChange={(items) => set("checklist", items)} spaces={options.rooms} />
+
       <Field label="Notes"><textarea name="notes" rows={2} className="input" value={v.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Filter size, where the supplies are…" /></Field>
       <input type="hidden" name="description" value={v.description} />
       <div className="flex flex-wrap gap-x-6">
@@ -208,7 +302,7 @@ export function ChoresAll({ items, options }: { items: ChoreCardItem[]; options:
   const groups = useMemo(() => {
     const m = new Map<string, ChoreCardItem[]>();
     for (const it of items) m.set(it.area, [...(m.get(it.area) ?? []), it]);
-    return [...m.entries()].sort(([a], [b]) => (a === "No area" ? 1 : b === "No area" ? -1 : a.localeCompare(b)));
+    return [...m.entries()].sort(([a], [b]) => (a === "Not tied to a room" ? -1 : b === "Not tied to a room" ? 1 : a.startsWith("Legacy area: ") !== b.startsWith("Legacy area: ") ? (a.startsWith("Legacy area: ") ? 1 : -1) : a.localeCompare(b)));
   }, [items]);
   return (
     <Ctx.Provider value={{ openId, setOpenId }}>

@@ -1,3 +1,4 @@
+import { ne } from "drizzle-orm";
 import Link from "next/link";
 import { requireUserPage } from "@/lib/authz";
 import { Section } from "@/components/ui";
@@ -29,7 +30,7 @@ export default async function Welcome() {
   const now = new Date();
   const h = await loadHome({ id: user.id, role: user.role, name: user.name }, now);
   const db = await getDb();
-  const [allStays, allRooms, detailViewers, userRows] = await Promise.all([db.select().from(schema.stays), db.select().from(schema.rooms), db.select().from(schema.roomDetailViewers), db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users)]);
+  const [allStays, allRooms, detailViewers, userRows] = await Promise.all([db.select().from(schema.stays), db.select().from(schema.rooms).where(ne(schema.rooms.kind, "space")).then((r) => r as import("@/lib/data").Room[]), db.select().from(schema.roomDetailViewers), db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users)]);
   const shared = buildSharedPlaces({ id: user.id, role: user.role }, allStays, allRooms, detailViewers, new Map(userRows.map((u) => [u.id, u.name])), now);
   const { tz, nextStay: n } = h;
   const pendingCount = h.pending.stays.length + h.pending.changes.length + h.pending.games + h.pending.events.length;

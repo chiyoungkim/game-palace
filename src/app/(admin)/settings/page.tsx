@@ -2,6 +2,8 @@ import { requireAdminPage } from "@/lib/authz";
 import { headers } from "next/headers";
 import { setIncludeChoresInCalendar } from "@/app/actions/chores";
 import { setBggWeeklyRefresh } from "@/app/actions/bgg-refresh";
+import { saveChecklistSettings } from "@/app/actions/chores";
+import { RESET_CHECKLIST, SPACE_TURNOVER_CHECKLIST, TURNOVER_CHECKLIST } from "@/lib/rules/cleaning";
 import { regenerateIcsToken, saveSettings } from "@/app/actions/house";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import Link from "next/link";
@@ -53,6 +55,15 @@ export default async function SettingsPage() {
             <li><Link className="link" href="/settings/backups">Backups</Link> <span className="text-muted">: encrypted daily copies of your data</span></li>
             <li><Link className="link" href="/settings/calendar">Google Calendar</Link> <span className="text-muted">: two-way sync with a &quot;Game Palace&quot; calendar</span></li>
           </ul>
+        </Section>
+        <Section title="Turnover checklists">
+          <p className="mb-2 text-sm text-muted">Used for new cleaning tasks. A guest room can override the turnover list on the Rooms page. Tasks already generated keep the checklist they were created with.</p>
+          <ActionForm action={saveChecklistSettings} className="space-y-3">
+            <Field label="Guest room turnover (one per line)"><textarea name="turnover" rows={7} className="input" defaultValue={(s.turnoverChecklist ?? TURNOVER_CHECKLIST).join("\n")} data-testid="cl-turnover" /></Field>
+            <Field label="Linked space turnover, e.g. the bathroom (one per line)"><textarea name="space" rows={6} className="input" defaultValue={(s.spaceTurnoverChecklist ?? SPACE_TURNOVER_CHECKLIST).join("\n")} /></Field>
+            <Field label="Pre-arrival reset (one per line)"><textarea name="preArrival" rows={4} className="input" defaultValue={(s.preArrivalChecklist ?? RESET_CHECKLIST).join("\n")} /></Field>
+            <Submit>Save checklists</Submit>
+          </ActionForm>
         </Section>
         <Section title="BoardGameGeek">
           <p className="mb-2 text-sm text-muted">

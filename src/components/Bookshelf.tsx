@@ -30,29 +30,23 @@ export function Bookshelf({ games, hrefFor, selectedId }: { games: ShelfGame[]; 
       <div className="shelf-grid">
         {games.map((g) => (
           <div key={g.id} className="shelf-cell">
-            <Link href={hrefFor(g.id)} aria-label={g.name} className={`block w-full ${selectedId === g.id ? "drop-shadow-[0_0_8px_rgba(255,200,120,.9)]" : ""}`} data-game={g.id}>
+            <Link href={hrefFor(g.id)} replace={selectedId != null} aria-label={g.name} className={`block w-full ${selectedId === g.id ? "drop-shadow-[0_0_8px_rgba(255,200,120,.9)]" : ""}`} data-game={g.id}>
               {g.expansions && g.expansions.length > 0 ? (
                 <StackFan n={g.expansions.length} count={g.expansions.length} selected={selectedId === g.id}>
                   <span className="stack-fan" aria-hidden="true">
-                    {g.expansions.slice(0, 5).map((e, i) => {
-                      const total = g.expansions!.length;
-                      const label = i === 4 && total > 5 ? `+${total - 4}` : shortName(e.name, g.name);
+                    {g.expansions.map((e, i) => {
                       const [c1, c2] = expansionColors(hueOf(g.name));
                       return (
-                        <span key={e.id} className="stack-back" style={{ ["--i" as string]: i, background: e.imageUrl ? "#222" : `linear-gradient(155deg, ${c1}, ${c2})` }} data-expansion={e.id} data-side={i > (Math.min(total, 5) - 1) / 2 ? "r" : "l"} title={e.name}>
+                        <span key={e.id} className="stack-back" style={{ ["--i" as string]: i, background: e.imageUrl ? "#222" : `linear-gradient(155deg, ${c1}, ${c2})` }} data-expansion={e.id} title={e.name}>
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           {e.imageUrl && <img src={e.imageUrl} alt="" loading="lazy" />}
-                          <span className="stack-label" data-testid="stack-label">{label}</span>
+                          <span className="stack-label" data-testid="stack-label"><span>{shortName(e.name, g.name)}</span></span>
                         </span>
                       );
                     })}
                   </span>
                   <GameBox name={g.name} kind={g.kind} imageUrl={g.imageUrl} players={playersLabel(g)} />
                   <span className="stack-badge" aria-label={`${g.expansions.length} expansion${g.expansions.length === 1 ? "" : "s"}`}>+{g.expansions.length}</span>
-                  <span className="stack-names" data-testid="stack-names" aria-hidden="true">
-                    {g.expansions.slice(0, 4).map((e) => <span key={e.id}>{shortName(e.name, g.name)}</span>)}
-                    {g.expansions.length > 4 && <span>+{g.expansions.length - 4} more</span>}
-                  </span>
                 </StackFan>
               ) : (
                 <GameBox name={g.name} kind={g.kind} imageUrl={g.imageUrl} players={playersLabel(g)} />

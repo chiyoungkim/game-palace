@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
-import { loadHouse, ruleContext, toStayLike } from "@/lib/data";
+import { isSpaceId, loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { checkbox, idField, localDateTime, optStr, parseForm, requireAdmin, reqInt, type ActionState } from "@/lib/forms";
 import { checkStay, hasBlock } from "@/lib/rules";
 import { syncCleaning } from "@/lib/sync";
@@ -58,6 +58,7 @@ export async function saveStay(_prev: ActionState, fd: FormData): Promise<Action
   if (departAt <= arriveAt) return { error: "Departure must be after arrival." };
   if (d.partnerGuestId && d.partnerGuestId === d.guestId) return { error: "Partner must be a different person." };
 
+  if (await isSpaceId(d.roomId)) return { error: "That is a space, not a bookable room." };
   const linkedEvent = parseLinkedEvent(d.eventId);
   const values = {
     guestId: d.guestId as number,
@@ -166,6 +167,7 @@ export async function assignRoom(fd: FormData) {
   await requireAdmin();
   const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), roomId: idField }), fd);
   if (!parsed.ok) return;
+  if (await isSpaceId(parsed.data.roomId)) return;
   const db = await getDb();
   await db.update(schema.stays).set({ roomId: parsed.data.roomId, updatedAt: new Date() }).where(eq(schema.stays.id, parsed.data.id as number));
   await syncCleaning();

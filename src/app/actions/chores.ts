@@ -1,7 +1,7 @@
 "use server";
 
 import { calendarTouched } from "@/lib/gcal-sync";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
@@ -9,9 +9,18 @@ import { getCurrentUser } from "@/lib/authz";
 import { nextDue } from "@/lib/chores";
 import { ensureSettings } from "@/lib/data";
 import { checkbox, formObject, idField, localDate, optInt, optStr, parseForm, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
+import { copyChecklist, normalizeChecklist, newItemId, withRoomItems } from "@/lib/chore-checklist";
+import { guessSpaceType, mergeChecklist, parseChoreText, planImport, type ImportWarning, type ParseOptions, type PlanOptions, type ProposedChore } from "@/lib/chore-import";
 import { dayKey, parseLocalInput, shiftDayKey } from "@/lib/time";
 
 const refresh = () => revalidatePath("/", "layout");
+const safeJson = (t: string): unknown => {
+  try {
+    return JSON.parse(t);
+  } catch {
+    return [];
+  }
+};
 
 const intList = (min: number, max: number) =>
   z.preprocess(
@@ -42,6 +51,10 @@ const choreForm = z.object({
   avoidWhenGuests: checkbox,
   active: checkbox,
   notes: optStr,
+  checklist: optStr,
+  applyMode: z.enum(["", "one", "each"]).default(""),
+  spaceIds: intList(1, 1_000_000),
+  repeat: checkbox,
 });
 
 export async function saveChore(_prev: ActionState, fd: FormData): Promise<ActionState> {
@@ -61,6 +74,7 @@ export async function saveChore(_prev: ActionState, fd: FormData): Promise<Actio
     monthOfYear: null as number | null, startDate: null as string | null, dueDate: null as string | null,
     activeMonths: [...new Set(d.activeMonths)].sort((a, b) => a - b), estimatedMinutes: d.estimatedMinutes && d.estimatedMinutes > 0 ? d.estimatedMinutes : null,
     avoidWhenGuests: d.avoidWhenGuests, active: d.active, notes: d.notes,
+    checklist: normalizeChecklist(d.checklist ? safeJson(d.checklist) : []),
   };
   const posInt = (n: number | null, label: string, max = 1000) => (n && n >= 1 && n <= max ? n : (() => { throw new Error(`${label} must be between 1 and ${max}.`); })());
   try {
@@ -105,8 +119,27 @@ export async function saveChore(_prev: ActionState, fd: FormData): Promise<Actio
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Invalid schedule." };
   }
+  if (v.roomId != null) {
+    const room = (await db.select({ kind: schema.rooms.kind }).from(schema.rooms).where(eq(schema.rooms.id, v.roomId)))[0];
+    if (!room || room.kind === "external") return { error: "Pick a space or a room in the house." };
+  }
+  // several rooms ticked: one chore with a checklist section per room, or (new chores only) a separate chore per room
+  let picked: { id: number; name: string }[] = [];
+  if (d.applyMode && d.spaceIds.length > 1) {
+    const found = await db.select({ id: schema.rooms.id, name: schema.rooms.name }).from(schema.rooms).where(and(inArray(schema.rooms.id, d.spaceIds), inArray(schema.rooms.kind, ["space", "house"])));
+    picked = d.spaceIds.map((id) => found.find((p) => p.id === id)).filter((p): p is { id: number; name: string } => !!p);
+  }
+  if (picked.length > 1 && (d.applyMode === "one" || d.id)) {
+    v.roomId = null;
+    v.checklist = withRoomItems(v.checklist, picked, d.repeat);
+  }
   if (d.id) {
     await db.update(schema.chores).set(v).where(eq(schema.chores.id, d.id));
+  } else if (picked.length > 1 && d.applyMode === "each") {
+    await db.insert(schema.chores).values(picked.map((p) => ({ ...v, roomId: p.id, title: `${p.name} — ${v.title}`, checklist: copyChecklist(v.checklist, null) })));
+    await calendarTouched("chores");
+    refresh();
+    return { ok: true, message: `${picked.length} chores created.` };
   } else {
     await db.insert(schema.chores).values(v);
   }
@@ -134,12 +167,16 @@ const decimal = z.preprocess(
 export async function completeChore(fd: FormData) {
   await requireAdmin();
   const me = await getCurrentUser();
-  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), note: optStr, cost: decimal, forDate: localDate }), fd);
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), note: optStr, cost: decimal, forDate: localDate, markAll: checkbox }), fd);
   if (!parsed.ok) return;
   const d = parsed.data;
   const db = await getDb();
   const chore = (await db.select().from(schema.chores).where(eq(schema.chores.id, d.id as number)))[0];
   if (!chore) return;
+  if (d.markAll && chore.checklist.length > 0 && d.forDate) {
+    // "Mark all done?": tick whatever is still open for this occurrence so the record is complete
+    await db.insert(schema.choreChecklistProgress).values(chore.checklist.map((i) => ({ choreId: chore.id, occurrenceKey: d.forDate as string, itemId: i.id, doneById: me?.id ?? null }))).onConflictDoNothing();
+  }
   await db.insert(schema.choreCompletions).values({
     choreId: chore.id,
     doneByUserId: me?.id ?? null,
@@ -216,4 +253,198 @@ export async function setIncludeChoresInCalendar(fd: FormData) {
   const db = await getDb();
   await db.update(schema.settings).set({ includeChoresInCalendar: on }).where(eq(schema.settings.id, s.id));
   refresh();
+}
+
+/** Tick or untick one checklist item for ONE occurrence (its due date). */
+export async function toggleChoreItem(fd: FormData) {
+  await requireAdmin();
+  const me = await getCurrentUser();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null), occurrence: localDate, itemId: reqStr("Item") }), fd);
+  if (!parsed.ok || !parsed.data.occurrence) return;
+  const db = await getDb();
+  const chore = (await db.select().from(schema.chores).where(eq(schema.chores.id, parsed.data.id as number)))[0];
+  if (!chore || !chore.checklist.some((i) => i.id === parsed.data.itemId)) return;
+  const key = { choreId: chore.id, occurrenceKey: parsed.data.occurrence, itemId: parsed.data.itemId };
+  const existing = await db.select({ id: schema.choreChecklistProgress.id }).from(schema.choreChecklistProgress).where(and(eq(schema.choreChecklistProgress.choreId, key.choreId), eq(schema.choreChecklistProgress.occurrenceKey, key.occurrenceKey), eq(schema.choreChecklistProgress.itemId, key.itemId)));
+  if (existing.length) await db.delete(schema.choreChecklistProgress).where(eq(schema.choreChecklistProgress.id, existing[0].id));
+  else await db.insert(schema.choreChecklistProgress).values({ ...key, doneById: me?.id ?? null }).onConflictDoNothing();
+  refresh();
+}
+
+/**
+ * The "Create spaces from areas" helper: one space per distinct legacy area text (reusing a space of the same name),
+ * and the chores that used that text move to the space. Only runs when an admin confirms it.
+ */
+export async function createSpacesFromAreas(fd: FormData): Promise<void> {
+  await requireAdmin();
+  if (fd.get("confirm") !== "yes") return;
+  const db = await getDb();
+  const legacy = await db.select().from(schema.chores).where(and(isNull(schema.chores.roomId), sql`${schema.chores.area} is not null`));
+  const names = [...new Map(legacy.filter((c) => c.area?.trim()).map((c) => [c.area!.trim().toLowerCase(), c.area!.trim()])).entries()];
+  if (names.length === 0) return;
+  const rooms = await db.select().from(schema.rooms).orderBy(asc(schema.rooms.sortOrder));
+  let order = rooms.reduce((m, r) => Math.max(m, r.sortOrder), 0);
+  for (const [lower, name] of names) {
+    let space = rooms.find((r) => r.kind === "space" && r.name.trim().toLowerCase() === lower);
+    if (!space) {
+      [space] = await db.insert(schema.rooms).values({ name, kind: "space", sleeps: null, spaceType: guessSpaceType(name), sortOrder: ++order }).returning();
+    }
+    for (const c of legacy.filter((x) => x.area?.trim().toLowerCase() === lower)) await db.update(schema.chores).set({ roomId: space.id, area: null }).where(eq(schema.chores.id, c.id));
+  }
+  refresh();
+}
+
+/* ---------------- bulk import ---------------- */
+
+const importOpts = z.object({
+  onePerTask: z.boolean().default(false),
+  everyRoomSpaceIds: z.array(z.number().int().positive()).max(200).optional(),
+  defaultFrequency: z.string().max(60).default("weekly"),
+});
+type ImportOpts = z.infer<typeof importOpts>;
+
+async function planFor(text: string, opts: ImportOpts) {
+  const db = await getDb();
+  const [rooms, chores] = await Promise.all([db.select().from(schema.rooms), db.select().from(schema.chores)]);
+  const parseOpts: ParseOptions = { defaultFrequency: opts.defaultFrequency };
+  const planOpts: PlanOptions = { onePerTask: opts.onePerTask, everyRoomSpaceIds: opts.everyRoomSpaceIds };
+  const plan = planImport(parseChoreText(text, parseOpts), rooms.map((r) => ({ id: r.id, name: r.name, kind: r.kind })), chores.map((c) => ({ id: c.id, title: c.title, roomId: c.roomId, checklist: c.checklist })), planOpts);
+  return { plan, rooms, chores };
+}
+
+export interface ImportPreview {
+  chores: ProposedChore[];
+  newSpaces: string[];
+  warnings: ImportWarning[];
+  spaces: { id: number; name: string }[];
+  admins: { id: number; name: string }[];
+}
+
+/** Dry run: what the pasted text would create. Nothing is written. */
+export async function previewChoreImport(text: string, rawOpts: unknown): Promise<ActionState> {
+  await requireAdmin();
+  const opts = importOpts.safeParse(rawOpts ?? {});
+  if (!opts.success) return { error: "Invalid options." };
+  if (typeof text !== "string" || text.length > 60_000) return { error: "That is too much text at once (60,000 characters max)." };
+  if (!text.trim()) return { error: "Paste some chores first." };
+  const { plan, rooms } = await planFor(text, opts.data);
+  const db = await getDb();
+  const admins = (await db.select({ id: schema.users.id, name: schema.users.name, role: schema.users.role, disabled: schema.users.disabled }).from(schema.users)).filter((u) => u.role === "admin" && !u.disabled);
+  const data: ImportPreview = { ...plan, spaces: rooms.filter((r) => r.kind === "space").map((r) => ({ id: r.id, name: r.name })), admins: admins.map((a) => ({ id: a.id, name: a.name })) };
+  return { ok: true, data };
+}
+
+const edit = z.object({ title: z.string().trim().min(1).max(160).optional(), skip: z.boolean().optional(), avoidWhenGuests: z.boolean().optional(), assigneeUserId: z.number().int().positive().nullable().optional(), dup: z.enum(["skip", "merge"]).optional() });
+const commitInput = z.object({ opts: importOpts, edits: z.record(z.string(), edit).default({}), defaultAssigneeId: z.number().int().positive().nullable().default(null), avoidWhenGuests: z.boolean().default(false) });
+
+/** Run `build` as one atomic unit: a batch on Neon (HTTP), a transaction on PGlite. */
+async function atomically(db: Awaited<ReturnType<typeof getDb>>, build: (d: any) => any[]) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const anyDb = db as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const stmts = (d: unknown) => build(d);
+  if (typeof anyDb.batch === "function") {
+    const list = stmts(db);
+    if (list.length) await anyDb.batch(list);
+  } else {
+    await anyDb.transaction(async (tx: unknown) => {
+      for (const q of stmts(tx)) await q;
+    });
+  }
+}
+
+/** Create what the preview showed, minus un-ticked rows. One atomic write; re-importing the same text creates nothing new. */
+export async function commitChoreImport(text: string, rawInput: unknown): Promise<ActionState> {
+  await requireAdmin();
+  const input = commitInput.safeParse(rawInput ?? {});
+  if (!input.success) return { error: "Invalid import options." };
+  if (typeof text !== "string" || text.length > 60_000 || !text.trim()) return { error: "Paste some chores first." };
+  const { opts, edits } = input.data;
+  const { plan, rooms, chores: existingChores } = await planFor(text, opts);
+  const db = await getDb();
+  const settings = await ensureSettings();
+  const today = dayKey(new Date(), settings.timezone);
+  const admins = (await db.select().from(schema.users)).filter((u) => u.role === "admin" && !u.disabled);
+  const adminIds = new Set(admins.map((a) => a.id));
+  const byName = (n?: string) => (n ? admins.find((a) => a.name.toLowerCase().startsWith(n.toLowerCase().trim()))?.id ?? null : null);
+  const defaultAssignee = input.data.defaultAssigneeId && adminIds.has(input.data.defaultAssigneeId) ? input.data.defaultAssigneeId : null;
+
+  type Create = { p: ProposedChore; title: string; assignee: number | null; avoid: boolean };
+  const creates: Create[] = [];
+  const merges: { choreId: number; items: { text: string; spaceId?: number | null }[] }[] = [];
+  let skipped = 0;
+  const titlesTaken = new Set<string>();
+  for (const p of plan.chores) {
+    const e = edits[p.key] ?? {};
+    if (e.skip) continue;
+    const title = e.title ?? p.title;
+    const dupe = existingChores.find((c) => !p.space.isNew && (c.roomId ?? null) === p.space.id && c.title.trim().toLowerCase() === title.trim().toLowerCase());
+    if (dupe) {
+      if ((e.dup ?? "skip") === "merge") merges.push({ choreId: dupe.id, items: p.checklist });
+      else skipped++;
+      continue;
+    }
+    const sig = `${p.space.id ?? p.space.name}|${title.toLowerCase()}`;
+    if (titlesTaken.has(sig)) { skipped++; continue; }
+    titlesTaken.add(sig);
+    const assignee = e.assigneeUserId !== undefined ? (e.assigneeUserId && adminIds.has(e.assigneeUserId) ? e.assigneeUserId : null) : (byName(p.assignee) ?? defaultAssignee);
+    creates.push({ p, title, assignee, avoid: e.avoidWhenGuests ?? input.data.avoidWhenGuests });
+  }
+  const makeSpaces = plan.newSpaces.filter((n) => creates.some((c) => c.p.space.isNew && c.p.space.name === n));
+  let order = rooms.reduce((m, r) => Math.max(m, r.sortOrder), 0);
+  const spaceRows = makeSpaces.map((name) => ({ name, kind: "space" as const, sleeps: null, spaceType: guessSpaceType(name), sortOrder: ++order }));
+  const spaceIdFor = (name: string) => sql<number>`(select id from rooms where kind = 'space' and lower(name) = ${name.toLowerCase()} order by id desc limit 1)`;
+  const mergeUpdates = merges.map((m) => {
+    const current = existingChores.find((c) => c.id === m.choreId)!;
+    return { id: m.choreId, checklist: mergeChecklist(current.checklist, m.items, (i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}) })) };
+  });
+  const needsStart = (r: ProposedChore["schedule"]) => r.recurrence === "every_n_weeks" || r.recurrence === "every_n_months";
+  try {
+    await atomically(db, (d) => [
+      ...(spaceRows.length ? [d.insert(schema.rooms).values(spaceRows)] : []),
+      ...(creates.length
+        ? [
+            d.insert(schema.chores).values(
+              creates.map(({ p, title, assignee, avoid }) => ({
+                title,
+                roomId: p.space.isNew ? spaceIdFor(p.space.name) : p.space.id,
+                category: p.category,
+                assigneeUserId: assignee,
+                scheduleType: p.schedule.scheduleType,
+                recurrence: p.schedule.recurrence,
+                weekdays: p.schedule.weekdays,
+                intervalCount: p.schedule.intervalCount,
+                intervalUnit: p.schedule.intervalUnit,
+                dayOfMonth: p.schedule.dayOfMonth,
+                weekOfMonth: p.schedule.weekOfMonth,
+                monthOfYear: p.schedule.monthOfYear,
+                startDate: needsStart(p.schedule) ? today : null,
+                activeMonths: p.schedule.activeMonths,
+                estimatedMinutes: p.minutes ?? null,
+                avoidWhenGuests: avoid,
+                notes: p.notes ?? null,
+                checklist: p.checklist.map((i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}) })),
+              })),
+            ),
+          ]
+        : []),
+      ...mergeUpdates.map((m) => d.update(schema.chores).set({ checklist: m.checklist }).where(eq(schema.chores.id, m.id))),
+    ]);
+  } catch (e) {
+    return { error: `Nothing was imported: ${e instanceof Error ? e.message : "database error"}` };
+  }
+  await calendarTouched("chores");
+  refresh();
+  const parts = [`Created ${creates.length} chore${creates.length === 1 ? "" : "s"}`, spaceRows.length ? `${spaceRows.length} new space${spaceRows.length === 1 ? "" : "s"}` : null, mergeUpdates.length ? `merged into ${mergeUpdates.length} existing` : null, skipped ? `skipped ${skipped} duplicate${skipped === 1 ? "" : "s"}` : null].filter(Boolean);
+  return { ok: true, message: parts.join(", ") + "." };
+}
+
+/** Editable turnover / pre-arrival / bathroom checklists. Empty = built-in default. */
+export async function saveChecklistSettings(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const lines = (k: string) => String(fd.get(k) ?? "").split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim().slice(0, 200)).filter(Boolean).slice(0, 60);
+  const val = (k: string) => { const l = lines(k); return l.length ? l : null; };
+  const db = await getDb();
+  const s = await ensureSettings();
+  await db.update(schema.settings).set({ turnoverChecklist: val("turnover"), preArrivalChecklist: val("preArrival"), spaceTurnoverChecklist: val("space") }).where(eq(schema.settings.id, s.id));
+  refresh();
+  return { ok: true, message: "Checklists saved. New turnover tasks use them; existing tasks keep theirs." };
 }

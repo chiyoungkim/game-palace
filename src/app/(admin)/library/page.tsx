@@ -3,6 +3,7 @@ import Link from "next/link";
 import { asc } from "drizzle-orm";
 import { createGameRequest } from "@/app/actions/library";
 import { ActionForm, Submit } from "@/components/client";
+import { SheetDismiss } from "@/components/SheetDismiss";
 import { GameBox } from "@/components/GameBox";
 import { BggRefreshPanel } from "@/components/BggRefreshPanel";
 import { FillBgg } from "@/components/FillBgg";
@@ -102,6 +103,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
       <div className="game-split" data-has-panel={selected ? "" : undefined}>
         {selected && (
           <aside className="card game-sheet p-4 sm:p-5" aria-label={`${selected.name} details`} data-testid="game-panel">
+            <SheetDismiss closeHref={keep({ game: undefined })} />
             <div className="flex gap-4">
               <div className="w-24 shrink-0 sm:w-28">
                 <GameBox name={selected.name} kind={selected.kind} imageUrl={selected.imageUrl} players={playersLabel(selected)} />
