@@ -12,7 +12,7 @@ import { fmt } from "@/lib/time";
 export const metadata = { title: "Profile · Game Palace" };
 
 const GUEST_CATS: NotifyCategory[] = ["decisions", "comments", "reminders", "polls"];
-const ADMIN_CATS: NotifyCategory[] = ["requests", "digest", "alerts"];
+const ADMIN_CATS: NotifyCategory[] = ["requests", "digest", "alerts", "members"];
 
 export default async function Profile() {
   const user = await requireUserPage();

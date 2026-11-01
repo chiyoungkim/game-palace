@@ -77,6 +77,10 @@ export const settings = pgTable("settings", {
   turnoverChecklist: jsonb("turnover_checklist").$type<string[] | null>(),
   preArrivalChecklist: jsonb("pre_arrival_checklist").$type<string[] | null>(),
   spaceTurnoverChecklist: jsonb("space_turnover_checklist").$type<string[] | null>(),
+  /** Who may sign in with Google: invite_only (a user row must exist), join_link (or a valid joinCode), open (any verified Google account). New people are always visitors. */
+  signupMode: text("signup_mode").notNull().default("invite_only"),
+  /** secret carried in /login?join=<code>; regenerable. null until first needed. */
+  joinCode: text("join_code"),
   timezone: text("timezone").notNull().default("America/New_York"),
   maxOccupancy: integer("max_occupancy").notNull().default(8),
   maxDogs: integer("max_dogs").notNull().default(2),
@@ -121,6 +125,8 @@ export const users = pgTable("users", {
   calendarIncludePublicEvents: boolean("calendar_include_public_events").notNull().default(false),
   /** opted in to Game Palace Points (GPP). Admin-managed; hidden entirely for everyone else. */
   gppEnabled: boolean("gpp_enabled").notNull().default(false),
+  /** null = added by an admin; "signup" = created themselves through open / join-link sign-up */
+  joinedVia: text("joined_via"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 

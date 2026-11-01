@@ -32,6 +32,7 @@ export default async function PeoplePage() {
                         <span className={`badge ${g.role === "admin" ? "bg-brand/15 text-brand" : "bg-muted/15 text-muted"}`}>{g.role}</span>
                         {points.has(g.id) && <span className="badge bg-amber/25 text-walnut" data-testid="gpp-badge">⭐ {points.get(g.id)} GPP</span>}
                         {g.disabled && <Badge tone="cancelled">disabled</Badge>}
+                        {g.joinedVia === "signup" && <span className="badge bg-brand/10 text-walnut" data-testid="joined-badge">Joined via sign-up · {fmtDay(g.createdAt, tz)}</span>}
                         {!g.email && <span className="badge bg-muted/20 text-muted" data-testid="no-signin">No sign-in</span>}
                       </div>
                       <div className="text-sm text-muted">{g.email ?? "no email"}</div>

@@ -21,10 +21,16 @@ function store(v: string) {
   document.cookie = `${TICK_COOKIE}=${encodeURIComponent(v)}; path=/; max-age=31536000; samesite=lax`;
 }
 
+/** The person Done / ticks are credited to on this device right now ("none" = no one). */
+export function currentTickingAs(people: Person[], meId: number): string {
+  const s = stored([...people.map((p) => String(p.id)), "none"]);
+  return s ?? defaultFor(people, meId);
+}
+
 const defaultFor = (people: Person[], meId: number) => (people.some((p) => p.id === meId) ? String(meId) : "none");
 
 /** "Credited to" for Done: opted-in people plus "No one". Follows the device's "Ticking as" choice, else the signed-in admin. Renders nothing when nobody earns points. */
-export function CreditSelect({ people, meId, className = "" }: { people: Person[]; meId: number; className?: string }) {
+export function CreditSelect({ people, meId, className = "", label = "Credit" }: { people: Person[]; meId: number; className?: string; label?: string }) {
   const valid = [...people.map((p) => String(p.id)), "none"];
   const [value, setValue] = useState(defaultFor(people, meId));
   useEffect(() => {
@@ -39,7 +45,7 @@ export function CreditSelect({ people, meId, className = "" }: { people: Person[
   if (people.length === 0) return null;
   return (
     <label className={`flex items-center gap-1 text-xs text-muted ${className}`}>
-      <span className="sr-only sm:not-sr-only">Credit</span>
+      <span>{label}</span>
       <select name="credit" value={value} onChange={(e) => setValue(e.target.value)} className="input w-auto py-1 text-xs" aria-label="Credited to" data-testid="credit-select">
         {people.map((p) => <option key={p.id} value={p.id}>{p.id === meId ? `${p.name} (me)` : p.name}</option>)}
         <option value="none">No one</option>

@@ -6,7 +6,10 @@ import { saveChecklistSettings } from "@/app/actions/chores";
 import { saveGppSettings } from "@/app/actions/gpp";
 import { rewardsText } from "@/lib/gpp";
 import { RESET_CHECKLIST, SPACE_TURNOVER_CHECKLIST, TURNOVER_CHECKLIST } from "@/lib/rules/cleaning";
-import { regenerateIcsToken, saveSettings } from "@/app/actions/house";
+import { regenerateIcsToken, regenerateJoinCode, saveSettings, saveSignupMode } from "@/app/actions/house";
+import { CopyText } from "@/components/CopyText";
+import { SIGNUP_LABEL, SIGNUP_MODES, isSignupMode } from "@/lib/signup";
+import { appUrl } from "@/lib/auth";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import Link from "next/link";
 import { SettingsTabs } from "@/components/SettingsTabs";
@@ -58,6 +61,28 @@ export default async function SettingsPage() {
             </fieldset>
             <Submit>Save settings</Submit>
           </ActionForm>
+        </Section>
+        <Section title="Who can sign in">
+          <form action={saveSignupMode} className="space-y-2" data-testid="signup-settings">
+            {SIGNUP_MODES.map((m) => (
+              <label key={m} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-line p-3">
+                <input type="radio" name="signupMode" value={m} defaultChecked={(isSignupMode(s.signupMode) ? s.signupMode : "invite_only") === m} className="mt-1 size-4 accent-brand" />
+                <span><span className="block text-sm font-semibold text-walnut">{SIGNUP_LABEL[m].title}{m === "invite_only" ? " (current default)" : ""}</span><span className="block text-xs text-muted">{SIGNUP_LABEL[m].help}</span></span>
+              </label>
+            ))}
+            <p className="text-xs text-muted">People who sign themselves up are always guests (never admins), and you get a notification for each one. You can pause anyone from the People page.</p>
+            <button className="btn btn-sm btn-primary">Save</button>
+          </form>
+          {s.signupMode === "join_link" && s.joinCode && (
+            <div className="mt-4 space-y-2" data-testid="join-link">
+              <label className="label" htmlFor="join-url">Join link</label>
+              <input id="join-url" readOnly className="input font-mono text-xs" value={`${appUrl()}/login?join=${s.joinCode}`} data-testid="join-url" />
+              <div className="flex flex-wrap items-center gap-2">
+                <CopyText text={`${appUrl()}/login?join=${s.joinCode}`} label="Copy link" />
+                <form action={regenerateJoinCode}><ConfirmButton message="Make a new join link? The old one stops working straight away (people who already joined keep their accounts).">Regenerate</ConfirmButton></form>
+              </div>
+            </div>
+          )}
         </Section>
         <Section title="Health and backups">
           <ul className="space-y-2 text-sm">

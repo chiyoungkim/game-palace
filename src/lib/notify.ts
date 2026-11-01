@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { emailConfigured, renderEmail, sendEmail } from "./email";
 
-export type NotifyCategory = "requests" | "comments" | "decisions" | "reminders" | "digest" | "alerts" | "polls";
+export type NotifyCategory = "requests" | "comments" | "decisions" | "reminders" | "digest" | "alerts" | "polls" | "members";
 export const CATEGORY_LABEL: Record<NotifyCategory, string> = {
   requests: "New requests (admins)",
   comments: "Messages on a request",
@@ -11,6 +11,7 @@ export const CATEGORY_LABEL: Record<NotifyCategory, string> = {
   digest: "Daily digest (admins)",
   alerts: "Error and backup alerts (admins)",
   polls: "Polls: new, reminders and results",
+  members: "New members who sign themselves up (admins)",
 };
 
 export interface Notice {

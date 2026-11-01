@@ -30,6 +30,8 @@ export interface TodoItem {
   /** guest-generated cleaning items: label ("Guest turnover") and the guest the task is for */
   /** GPP this Done is worth right now (0 when nobody would be credited does not matter: the form decides) */
   points: number;
+  /** itemId -> initial of the person credited with ticking it */
+  doneBy: Record<string, string>;
   tag?: string | null;
   guestName?: string | null;
 }
@@ -82,6 +84,7 @@ export async function loadChores(now: Date = new Date()) {
       minutes: s.chore.estimatedMinutes, assigneeId: s.chore.assigneeUserId, dueDay: s.due.dueDay, group: groupOf(s.due.state), overdueDays: s.due.overdueDays,
       conflict: s.conflict, canSkip: s.chore.scheduleType === "fixed", category: s.chore.category, urgent: false,
       checklist: s.chore.checklist, doneIds: progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay).map((p) => p.itemId),
+      doneBy: Object.fromEntries(progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay).map((p) => [p.itemId, (userName.get(p.creditedUserId ?? p.doneById ?? 0) ?? "?").trim()[0]?.toUpperCase() ?? "?"])),
       points: donePoints(settings, { points: s.chore.points, pointsPerItem: s.chore.pointsPerItem, checklistLength: s.chore.checklist.length }, progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay && s.chore.checklist.some((c) => c.id === p.itemId)).length),
     });
   }
@@ -91,7 +94,7 @@ export async function loadChores(now: Date = new Date()) {
     items.push({
       key: `task-${t.id}`, kind: "cleaning", id: t.id, title: t.title, area: t.roomId ? (roomName.get(t.roomId) ?? null) : null, minutes: null, assigneeId: null,
       dueDay: day, group: day < today ? "overdue" : day === today ? "today" : "week", overdueDays: day < today ? Math.round((Date.parse(today) - Date.parse(day)) / 86400_000) : 0,
-      conflict: null, canSkip: false, category: "guest cleaning", urgent: t.urgent, checklist: [], doneIds: [], points: cleaningPoints(settings, t.kind),
+      conflict: null, canSkip: false, category: "guest cleaning", urgent: t.urgent, checklist: [], doneIds: [], doneBy: {}, points: cleaningPoints(settings, t.kind),
       tag: CLEANING_TAG[t.kind] ?? "Guest cleaning", guestName: t.stayId ? (guestOfStay.get(t.stayId) ?? null) : null,
     });
   }

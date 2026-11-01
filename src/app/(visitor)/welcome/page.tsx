@@ -25,7 +25,8 @@ const ACTIONS = [
 ];
 
 /** Visitor home. Every piece of data here comes from loadHome() / buildSharedPlaces(). */
-export default async function Welcome() {
+export default async function Welcome({ searchParams }: { searchParams: Promise<{ joined?: string }> }) {
+  const sp = await searchParams;
   const user = await requireUserPage();
   const now = new Date();
   const h = await loadHome({ id: user.id, role: user.role, name: user.name }, now);
@@ -40,6 +41,13 @@ export default async function Welcome() {
         <h1 className="text-2xl font-semibold text-walnut sm:text-3xl">Hi {user.name.split(" ")[0]} 👋</h1>
         <p className="mt-0.5 text-sm text-muted">Welcome to {h.houseName}.</p>
       </div>
+
+      {sp.joined === "1" && (
+        <section className="card border-brand/40 bg-brand/5 p-4" role="status" data-testid="welcome-banner">
+          <h2 className="text-base font-semibold text-walnut">Welcome to the Game Palace!</h2>
+          <p className="mt-1 text-sm text-muted">Your account is ready. Take a minute to <Link href="/profile" className="link font-medium">complete your profile</Link> (phone, dog, allergies and dietary notes) so the hosts can plan for you.</p>
+        </section>
+      )}
 
       {h.polls.length > 0 && (
         <section className="card p-4" aria-label="Polls to vote on" data-testid="home-polls">

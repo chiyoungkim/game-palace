@@ -20,7 +20,7 @@ import { setTaskStatus } from "@/app/actions/house";
 import { CLEANING_TAG } from "@/lib/chores-data";
 
 const TABS = [["week", "This week"], ["all", "All chores"], ["cleaning", "Guest cleaning"], ["history", "History"], ["points", "Points"]] as const;
-const GROUPS: [TodoGroup, string][] = [["overdue", "Overdue"], ["today", "Today"], ["week", "This week"]];
+const GROUPS: [TodoGroup, string][] = [["overdue", "Overdue"], ["today", "Today"], ["week", "Later this week"]];
 
 function CreditForm({ type, id, current, people }: { type: "chore_completion" | "cleaning_task"; id: number; current: number | null; people: { id: number; name: string }[] }) {
   if (people.length === 0) return null;
@@ -57,8 +57,8 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
       {tab === "week" && (() => {
         const visible = data.items.filter((i) => (who === "mine" ? i.assigneeId === me.id : who === "unassigned" ? i.assigneeId == null : true));
         return (
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter">
+          <div className="max-w-[1100px] space-y-4" data-testid="week-list">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter">
               {([["all", "Everyone"], ["mine", "Mine"], ["unassigned", "Unassigned"]] as const).map(([k, l]) => (
                 <Link key={k} href={href("week", k === "all" ? {} : { who: k })} className={`btn btn-sm ${who === k ? "btn-primary" : ""}`}>{l}</Link>
               ))}
@@ -71,7 +71,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                 const list = visible.filter((i: TodoItem) => i.group === g);
                 if (!list.length) return null;
                 return (
-                  <Section key={g} title={`${label} (${list.length})`}>
+                  <Section key={g} title={`${label} (${list.length})${list.reduce((n, i) => n + (i.minutes ?? 0), 0) ? ` · ${list.reduce((n, i) => n + (i.minutes ?? 0), 0)} min` : ""}`}>
                     <ul className="divide-y divide-line">{list.map((i) => <TodoRow key={i.key} item={i} assignee={nameOf(i.assigneeId)} people={gppPeople} meId={me.id} />)}</ul>
                   </Section>
                 );

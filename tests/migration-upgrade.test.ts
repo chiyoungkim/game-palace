@@ -513,7 +513,39 @@ describe("GPP + preview migration (0014) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0014 are additive", () => {
+describe("open sign-up migration (0015) on a populated database", () => {
+  it("keeps everything; existing behaviour is unchanged (invite_only, no code, nobody marked as self sign-up)", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(15) }); // production as of 0014
+    await client.exec(`
+      insert into settings (ics_token, house_name, points_mode) values ('tok', 'My House', 'per_chore');
+      insert into users (name, email, role, gpp_enabled) values ('Ada', 'ada@example.com', 'admin', true), ('Vic', 'vic@example.com', 'visitor', false);
+      insert into chores (title, area) values ('Wipe counters', 'Kitchen');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(16) });
+    const st = (await client.query<{ house_name: string; points_mode: string; signup_mode: string; join_code: string | null }>("select * from settings")).rows[0];
+    expect([st.house_name, st.points_mode, st.signup_mode, st.join_code]).toEqual(["My House", "per_chore", "invite_only", null]);
+    const users = (await client.query<{ name: string; role: string; gpp_enabled: boolean; joined_via: string | null }>("select * from users order by id")).rows;
+    expect(users.map((u) => [u.name, u.role, u.gpp_enabled, u.joined_via])).toEqual([["Ada", "admin", true, null], ["Vic", "visitor", false, null]]);
+    expect((await client.query("select * from chores")).rows).toHaveLength(1);
+    await client.exec("update settings set signup_mode = 'open', join_code = 'abc'; update users set joined_via = 'signup' where id = 2");
+    expect((await client.query<{ s: string }>("select signup_mode as s from settings")).rows[0].s).toBe("open");
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0015 are additive", () => {
+  it("0015 only adds three nullable-or-defaulted columns", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0015_open_signup.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts).toHaveLength(3);
+    expect(stmts.every((x) => /^ALTER TABLE "(settings|users)" ADD COLUMN "\w+" text( DEFAULT 'invite_only' NOT NULL)?;?$/.test(x))).toBe(true);
+  });
   it("0014 only creates tables and indexes, adds columns and foreign keys", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0014_gpp_preview.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -532,7 +564,7 @@ describe("migrations 0002-0014 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

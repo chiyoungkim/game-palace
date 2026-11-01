@@ -12,6 +12,7 @@ import { TICK_AS_COOKIE, earn, isOptedIn, resolveCredit, reverseSource } from "@
 import { cookies } from "next/headers";
 import { syncCleaning } from "@/lib/sync";
 import { calendarTouched } from "@/lib/gcal-sync";
+import { isSignupMode, newJoinCode } from "@/lib/signup";
 import { parseLocalInput } from "@/lib/time";
 
 const refresh = () => revalidatePath("/", "layout");
@@ -56,6 +57,24 @@ export async function regenerateIcsToken() {
   const s = await ensureSettings();
   const db = await getDb();
   await db.update(schema.settings).set({ icsToken: newToken() }).where(eq(schema.settings.id, s.id));
+  refresh();
+}
+
+export async function saveSignupMode(fd: FormData): Promise<void> {
+  await requireAdmin();
+  const mode = String(fd.get("signupMode") ?? "");
+  if (!isSignupMode(mode)) return;
+  const s = await ensureSettings();
+  const db = await getDb();
+  await db.update(schema.settings).set({ signupMode: mode, ...(mode === "join_link" && !s.joinCode ? { joinCode: newJoinCode() } : {}) }).where(eq(schema.settings.id, s.id));
+  refresh();
+}
+
+export async function regenerateJoinCode(): Promise<void> {
+  await requireAdmin();
+  const s = await ensureSettings();
+  const db = await getDb();
+  await db.update(schema.settings).set({ joinCode: newJoinCode() }).where(eq(schema.settings.id, s.id));
   refresh();
 }
 
