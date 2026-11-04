@@ -2,6 +2,15 @@ export interface ChecklistItem {
   id: string;
   text: string;
   spaceId?: number | null;
+  /** GPP this item is worth (int 0-500). Missing = inherit the chore's per-item value, then the house default. */
+  points?: number;
+}
+
+export const MAX_ITEM_POINTS = 500;
+/** A valid per-item value, or null when unset/invalid. */
+export function cleanItemPoints(v: unknown): number | null {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= MAX_ITEM_POINTS ? n : null;
 }
 
 export const MAX_ITEMS = 100;
@@ -23,14 +32,15 @@ export function normalizeChecklist(raw: unknown): ChecklistItem[] {
   const out: ChecklistItem[] = [];
   for (const r of raw) {
     if (!r || typeof r !== "object") continue;
-    const o = r as { id?: unknown; text?: unknown; spaceId?: unknown };
+    const o = r as { id?: unknown; text?: unknown; spaceId?: unknown; points?: unknown };
     const text = typeof o.text === "string" ? o.text.trim().slice(0, 200) : "";
     if (!text) continue;
     let id = typeof o.id === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(o.id) ? o.id : newItemId();
     while (seen.has(id)) id = newItemId();
     seen.add(id);
     const spaceId = typeof o.spaceId === "number" && Number.isInteger(o.spaceId) && o.spaceId > 0 ? o.spaceId : null;
-    out.push({ id, text, ...(spaceId ? { spaceId } : {}) });
+    const points = cleanItemPoints(o.points);
+    out.push({ id, text, ...(spaceId ? { spaceId } : {}), ...(points != null ? { points } : {}) });
     if (out.length >= MAX_ITEMS) break;
   }
   return out;
@@ -44,12 +54,12 @@ export function progressOf(items: ChecklistItem[], doneIds: Iterable<string>): {
 /** "Apply to several spaces", variant (a): one chore whose checklist has an item per space (crossed with typed items). */
 export function itemsPerSpace(base: ChecklistItem[], spaces: { id: number; name: string }[]): ChecklistItem[] {
   if (base.length === 0) return spaces.map((s) => ({ id: newItemId(), text: s.name, spaceId: s.id }));
-  return spaces.flatMap((s) => base.map((b) => ({ id: newItemId(), text: `${b.text} (${s.name})`, spaceId: s.id })));
+  return spaces.flatMap((s) => base.map((b) => ({ id: newItemId(), text: `${b.text} (${s.name})`, spaceId: s.id, ...(b.points != null ? { points: b.points } : {}) })));
 }
 
 /** Variant (b): separate chores per space, each copying the checklist with fresh item ids. */
 export const copyChecklist = (base: ChecklistItem[], spaceId: number | null): ChecklistItem[] =>
-  base.map((b) => ({ id: newItemId(), text: b.text, ...(spaceId ? { spaceId } : b.spaceId ? { spaceId: b.spaceId } : {}) }));
+  base.map((b) => ({ id: newItemId(), text: b.text, ...(spaceId ? { spaceId } : b.spaceId ? { spaceId: b.spaceId } : {}), ...(b.points != null ? { points: b.points } : {}) }));
 
 /**
  * A chore that covers several rooms keeps its coverage in the checklist: every selected room has at least one item with
@@ -63,7 +73,7 @@ export function withRoomItems(base: ChecklistItem[], rooms: { id: number; name: 
     const tasks = kept.filter((b) => !b.spaceId);
     const spaced = kept.filter((b) => b.spaceId);
     if (tasks.length) {
-      const crossed = rooms.flatMap((r) => tasks.map((t) => ({ id: newItemId(), text: `${t.text} (${r.name})`, spaceId: r.id })));
+      const crossed = rooms.flatMap((r) => tasks.map((t) => ({ id: newItemId(), text: `${t.text} (${r.name})`, spaceId: r.id, ...(t.points != null ? { points: t.points } : {}) })));
       return [...crossed, ...spaced.filter((sp) => !crossed.some((c) => c.spaceId === sp.spaceId && c.text.toLowerCase() === sp.text.toLowerCase()))];
     }
   }

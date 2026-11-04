@@ -189,7 +189,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                 </form>
               </div>
             )}
-            <ChoresAll items={items} options={{ areas: [], rooms: data.rooms.filter((r) => r.kind !== "external").map((r) => ({ id: r.id, name: r.name, kind: r.kind as "house" | "space", floor: r.floor })), admins: data.admins.map((a) => ({ id: a.id, name: a.name })) }} />
+            <ChoresAll items={items} options={{ pointsMode: data.settings.pointsMode === "per_chore" ? "per_chore" : "per_item", defaultPoints: data.settings.defaultPoints, areas: [], rooms: data.rooms.filter((r) => r.kind !== "external").map((r) => ({ id: r.id, name: r.name, kind: r.kind as "house" | "space", floor: r.floor })), admins: data.admins.map((a) => ({ id: a.id, name: a.name })) }} />
           </>
         );
       })()}

@@ -10,25 +10,46 @@ export interface ChorePoints {
   points: number | null;
   pointsPerItem: number | null;
   checklistLength: number;
+  /** the checklist itself, when known: lets each item carry its own value */
+  checklist?: { id: string; points?: number | null }[];
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(10_000, Math.round(n)));
 
 export const modeOf = (s: Pick<PointsSettings, "pointsMode">): PointsMode => (s.pointsMode === "per_chore" ? "per_chore" : "per_item");
 
+/** What one checklist item is worth: its own value, else the chore's per-item value, else the house default. */
+export function itemValue(s: PointsSettings, c: Pick<ChorePoints, "pointsPerItem">, item?: { points?: number | null } | null): number {
+  return clamp(item?.points ?? c.pointsPerItem ?? s.defaultPoints);
+}
+
 /** What one checklist tick earns (per_item mode only; per_chore ticks earn nothing). */
-export function tickPoints(s: PointsSettings, c: ChorePoints): number {
-  return modeOf(s) === "per_item" ? clamp(c.pointsPerItem ?? s.defaultPoints) : 0;
+export function tickPoints(s: PointsSettings, c: ChorePoints, item?: { points?: number | null } | null): number {
+  return modeOf(s) === "per_item" ? itemValue(s, c, item) : 0;
+}
+
+/** Everything a chore can pay in one go ("This chore is worth 85 GPP"). */
+export function choreTotal(s: PointsSettings, c: ChorePoints): number {
+  if (modeOf(s) === "per_chore") return clamp(c.points ?? s.defaultPoints);
+  if (!c.checklist || c.checklist.length === 0) return clamp(c.points ?? c.pointsPerItem ?? s.defaultPoints);
+  return c.checklist.reduce((n, i) => n + itemValue(s, c, i), 0);
 }
 
 /**
  * What marking a chore Done is worth, given how many checklist items were already ticked.
  * per_chore: the chore's points (or the default). per_item: the items not yet credited by ticks; a chore with no checklist is one item.
  */
-export function donePoints(s: PointsSettings, c: ChorePoints, alreadyTicked: number): number {
+export function donePoints(s: PointsSettings, c: ChorePoints, alreadyTicked: number | string[]): number {
   if (modeOf(s) === "per_chore") return clamp(c.points ?? s.defaultPoints);
+  if (c.checklistLength === 0) return clamp(c.points ?? c.pointsPerItem ?? s.defaultPoints); // no checklist: the chore itself is the one item
+  if (Array.isArray(alreadyTicked) && c.checklist && c.checklist.length > 0) {
+    // the items not yet ticked, each at its own value
+    const done = new Set(alreadyTicked);
+    return c.checklist.filter((i) => !done.has(i.id)).reduce((n, i) => n + itemValue(s, c, i), 0);
+  }
+  const count = Array.isArray(alreadyTicked) ? alreadyTicked.length : alreadyTicked;
   const each = clamp(c.pointsPerItem ?? s.defaultPoints);
-  const remaining = c.checklistLength > 0 ? Math.max(0, c.checklistLength - alreadyTicked) : 1;
+  const remaining = c.checklistLength > 0 ? Math.max(0, c.checklistLength - count) : 1;
   return remaining * each;
 }
 

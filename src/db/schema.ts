@@ -433,7 +433,7 @@ export const chores = pgTable("chores", {
   snoozedUntil: ts("snoozed_until"),
   createdAt: ts("created_at").notNull().defaultNow(),
   /** ordered checklist; progress per occurrence lives in chore_checklist_progress */
-  checklist: jsonb("checklist").$type<{ id: string; text: string; spaceId?: number | null }[]>().notNull().default([]),
+  checklist: jsonb("checklist").$type<{ id: string; text: string; spaceId?: number | null; points?: number }[]>().notNull().default([]),
 });
 
 /** Which checklist items were ticked for ONE occurrence (occurrenceKey = its due date), so the next occurrence starts clean. */

@@ -2,7 +2,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { guestConflict, nextDue, type Due, type DueState } from "./chores";
 import { ensureSettings } from "./data";
-import { cleaningPoints, donePoints } from "./gpp";
+import { choreTotal, cleaningPoints, donePoints, itemValue, modeOf } from "./gpp";
 import { dayKey, shiftDayKey } from "./time";
 
 export type ChoreRow = typeof schema.chores.$inferSelect;
@@ -25,7 +25,13 @@ export interface TodoItem {
   canSkip: boolean;
   category: string | null;
   urgent: boolean;
-  checklist: { id: string; text: string; spaceId?: number | null }[];
+  checklist: { id: string; text: string; spaceId?: number | null; points?: number }[];
+  /** itemId -> what ticking it is worth right now (empty outside per-item mode) */
+  itemValues: Record<string, number>;
+  /** itemId -> what that tick actually paid (from the ledger) */
+  itemPaid: Record<string, number>;
+  /** everything the chore can pay ("85 GPP"); null for guest cleaning */
+  worth: number | null;
   doneIds: string[];
   /** guest-generated cleaning items: label ("Guest turnover") and the guest the task is for */
   /** GPP this Done is worth right now (0 when nobody would be credited does not matter: the form decides) */
@@ -85,7 +91,13 @@ export async function loadChores(now: Date = new Date()) {
       conflict: s.conflict, canSkip: s.chore.scheduleType === "fixed", category: s.chore.category, urgent: false,
       checklist: s.chore.checklist, doneIds: progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay).map((p) => p.itemId),
       doneBy: Object.fromEntries(progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay).map((p) => [p.itemId, (userName.get(p.creditedUserId ?? p.doneById ?? 0) ?? "?").trim()[0]?.toUpperCase() ?? "?"])),
-      points: donePoints(settings, { points: s.chore.points, pointsPerItem: s.chore.pointsPerItem, checklistLength: s.chore.checklist.length }, progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay && s.chore.checklist.some((c) => c.id === p.itemId)).length),
+      itemValues: modeOf(settings) === "per_item" ? Object.fromEntries(s.chore.checklist.map((c) => [c.id, itemValue(settings, s.chore, c)])) : {},
+      itemPaid: Object.fromEntries(progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay).flatMap((p) => {
+        const rows = itemLedger.filter((l) => l.sourceId === p.id);
+        return rows.length ? [[p.itemId, rows.reduce((n, l) => n + l.delta, 0)] as [string, number]] : [];
+      })),
+      worth: choreTotal(settings, { points: s.chore.points, pointsPerItem: s.chore.pointsPerItem, checklistLength: s.chore.checklist.length, checklist: s.chore.checklist }),
+      points: donePoints(settings, { points: s.chore.points, pointsPerItem: s.chore.pointsPerItem, checklistLength: s.chore.checklist.length, checklist: s.chore.checklist }, progress.filter((p) => p.choreId === s.chore.id && p.occurrenceKey === s.due.dueDay && s.chore.checklist.some((c) => c.id === p.itemId)).map((p) => p.itemId)),
     });
   }
   for (const t of tasks) {
@@ -94,7 +106,7 @@ export async function loadChores(now: Date = new Date()) {
     items.push({
       key: `task-${t.id}`, kind: "cleaning", id: t.id, title: t.title, area: t.roomId ? (roomName.get(t.roomId) ?? null) : null, minutes: null, assigneeId: null,
       dueDay: day, group: day < today ? "overdue" : day === today ? "today" : "week", overdueDays: day < today ? Math.round((Date.parse(today) - Date.parse(day)) / 86400_000) : 0,
-      conflict: null, canSkip: false, category: "guest cleaning", urgent: t.urgent, checklist: [], doneIds: [], doneBy: {}, points: cleaningPoints(settings, t.kind),
+      conflict: null, canSkip: false, category: "guest cleaning", urgent: t.urgent, checklist: [], itemValues: {}, itemPaid: {}, worth: null, doneIds: [], doneBy: {}, points: cleaningPoints(settings, t.kind),
       tag: CLEANING_TAG[t.kind] ?? "Guest cleaning", guestName: t.stayId ? (guestOfStay.get(t.stayId) ?? null) : null,
     });
   }

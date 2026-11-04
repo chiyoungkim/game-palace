@@ -126,7 +126,8 @@ export function ChoreImport({ spaces, admins }: { spaces: { id: number; name: st
                             {c.space.isNew && <span className="badge ml-2 bg-sky/15 text-sky">new space</span>}
                             {c.duplicate && <span className="badge ml-2 bg-muted/15 text-muted" data-testid="dup-badge">already exists</span>}
                           </p>
-                          {c.checklist.length > 0 && <ul className="list-disc pl-5 text-xs text-muted">{c.checklist.map((i, k) => <li key={k}>{i.text}</li>)}</ul>}
+                          {c.checklist.length === 0 && c.points != null && <p className="text-xs text-muted" data-testid="import-points">{c.points} GPP</p>}
+                          {c.checklist.length > 0 && <ul className="list-disc pl-5 text-xs text-muted">{c.checklist.map((i, k) => <li key={k}>{i.text}{i.points != null && <span className="ml-1 text-muted" data-testid="import-points">· {i.points} GPP</span>}</li>)}</ul>}
                           <div className="flex flex-wrap items-center gap-3 text-xs">
                             {c.duplicate && (
                               <label>Duplicate:{" "}

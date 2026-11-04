@@ -213,13 +213,13 @@ describe("GPP against the database", () => {
     const comp = (await db.select().from(schema.choreCompletions)).find((x) => x.choreId === c.id)!;
     const adaBefore = await bal(ids.Ada);
     await reassignCredit(fd({ type: "chore_completion", id: String(comp.id), credit: String(ids.Cy) }));
-    expect(await bal(ids.Ada)).toBe(adaBefore - 10);
+    expect(await bal(ids.Ada)).toBe(adaBefore - 40);
     const cyBefore = await bal(ids.Cy);
     await reassignCredit(fd({ type: "chore_completion", id: String(comp.id), credit: String(ids.Ada) }));
-    expect(await bal(ids.Cy)).toBe(cyBefore - 10);
+    expect(await bal(ids.Cy)).toBe(cyBefore - 40);
     expect(await bal(ids.Ada)).toBe(adaBefore);
     await reassignCredit(fd({ type: "chore_completion", id: String(comp.id), credit: "none" }));
-    expect(await bal(ids.Ada)).toBe(adaBefore - 10);
+    expect(await bal(ids.Ada)).toBe(adaBefore - 40);
     await reassignCredit(fd({ type: "chore_completion", id: String(comp.id), credit: String(ids.Di) })); // not opted in: ignored
     expect(await bal(ids.Di)).toBe(0);
     const after = (await db.select().from(schema.choreCompletions)).find((x) => x.id === comp.id)!;

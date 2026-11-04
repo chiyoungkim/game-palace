@@ -183,13 +183,14 @@ export async function completeChore(fd: FormData) {
   const creditTo = resolveCredit(d.credit, (await cookies()).get(TICK_AS_COOKIE)?.value, me?.id ?? null);
   const creditedUserId = (await isOptedIn(creditTo)) ? creditTo : null;
   const settings = await ensureSettings();
-  let ticked = 0;
+  let tickedIds: string[] = [];
   if (d.forDate && chore.checklist.length > 0) {
     const have = await db.select({ itemId: schema.choreChecklistProgress.itemId }).from(schema.choreChecklistProgress).where(and(eq(schema.choreChecklistProgress.choreId, chore.id), eq(schema.choreChecklistProgress.occurrenceKey, d.forDate)));
     const ids = new Set(chore.checklist.map((i) => i.id));
-    ticked = have.filter((h) => ids.has(h.itemId)).length;
+    tickedIds = have.filter((h) => ids.has(h.itemId)).map((h) => h.itemId);
   }
-  const points = donePoints(settings, { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length }, ticked);
+  // the items still open are paid at their value right now (items ticked earlier were paid when they were ticked)
+  const points = donePoints(settings, { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length, checklist: chore.checklist }, tickedIds);
   if (d.markAll && chore.checklist.length > 0 && d.forDate) {
     // "Mark all done?": tick whatever is still open for this occurrence so the record is complete
     await db.insert(schema.choreChecklistProgress).values(chore.checklist.map((i) => ({ choreId: chore.id, occurrenceKey: d.forDate as string, itemId: i.id, doneById: me?.id ?? null }))).onConflictDoNothing();
@@ -297,7 +298,7 @@ export async function toggleChoreItem(fd: FormData) {
     const [row] = await db.insert(schema.choreChecklistProgress).values({ ...key, doneById: me?.id ?? null, creditedUserId }).onConflictDoNothing().returning({ id: schema.choreChecklistProgress.id });
     if (row) {
       const settings = await ensureSettings();
-      await earn({ userId: creditedUserId, points: tickPoints(settings, { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length }), sourceType: "checklist_item", sourceId: row.id, createdById: me?.id ?? null });
+      await earn({ userId: creditedUserId, points: tickPoints(settings, { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length }, chore.checklist.find((i) => i.id === parsed.data.itemId)), sourceType: "checklist_item", sourceId: row.id, createdById: me?.id ?? null });
     }
   }
   refresh();
@@ -401,7 +402,7 @@ export async function commitChoreImport(text: string, rawInput: unknown): Promis
 
   type Create = { p: ProposedChore; title: string; assignee: number | null; avoid: boolean };
   const creates: Create[] = [];
-  const merges: { choreId: number; items: { text: string; spaceId?: number | null }[] }[] = [];
+  const merges: { choreId: number; items: { text: string; spaceId?: number | null; points?: number | null }[] }[] = [];
   let skipped = 0;
   const titlesTaken = new Set<string>();
   for (const p of plan.chores) {
@@ -426,7 +427,7 @@ export async function commitChoreImport(text: string, rawInput: unknown): Promis
   const spaceIdFor = (name: string) => sql<number>`(select id from rooms where kind = 'space' and lower(name) = ${name.toLowerCase()} order by id desc limit 1)`;
   const mergeUpdates = merges.map((m) => {
     const current = existingChores.find((c) => c.id === m.choreId)!;
-    return { id: m.choreId, checklist: mergeChecklist(current.checklist, m.items, (i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}) })) };
+    return { id: m.choreId, checklist: mergeChecklist(current.checklist, m.items, (i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}), ...(i.points != null ? { points: i.points } : {}) })) };
   });
   const needsStart = (r: ProposedChore["schedule"]) => r.recurrence === "every_n_weeks" || r.recurrence === "every_n_months";
   try {
@@ -453,7 +454,8 @@ export async function commitChoreImport(text: string, rawInput: unknown): Promis
                 estimatedMinutes: p.minutes ?? null,
                 avoidWhenGuests: avoid,
                 notes: p.notes ?? null,
-                checklist: p.checklist.map((i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}) })),
+                checklist: p.checklist.map((i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}), ...(i.points != null ? { points: i.points } : {}) })),
+                points: p.checklist.length === 0 ? p.points ?? null : null,
               })),
             ),
           ]
@@ -496,8 +498,9 @@ export async function reassignItemCredit(fd: FormData): Promise<void> {
   const chore = (await db.select().from(schema.chores).where(eq(schema.chores.id, row.choreId)))[0];
   if (!chore) return;
   const ledger = await db.select().from(schema.gppLedger).where(and(eq(schema.gppLedger.sourceType, "checklist_item"), eq(schema.gppLedger.sourceId, id)));
-  const paid = ledger.filter((l) => l.kind === "earn").reduce((n, l) => Math.max(n, l.delta), 0);
-  const points = paid || tickPoints(await ensureSettings(), { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length });
+  const earns = ledger.filter((l) => l.kind === "earn");
+  // move what was actually paid for this tick; only fall back to the item's current value if nothing was recorded
+  const points = earns.length ? earns.reduce((n, l) => Math.max(n, l.delta), 0) : tickPoints(await ensureSettings(), { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length }, chore.checklist.find((i) => i.id === row.itemId));
   await moveCredit({ sourceType: "checklist_item", sourceId: id, toUserId: to, points, createdById: me?.id ?? null });
   await db.update(schema.choreChecklistProgress).set({ creditedUserId: to }).where(eq(schema.choreChecklistProgress.id, id));
   refresh();

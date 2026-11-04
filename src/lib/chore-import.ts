@@ -168,11 +168,36 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 export const isWholeHouse = (s: string) => WHOLE_HOUSE.includes(norm(s));
 export const isEveryRoom = (s: string) => EVERY_ROOM.includes(norm(s));
 
+export const MAX_ITEM_POINTS = 500;
+
+/**
+ * Optional trailing GPP value on a task: "Clean toilet bowl [20]", "Clean toilet bowl (20 GPP)" or "Clean toilet bowl | 20".
+ * Only a TRAILING number counts: "(top and bottom)" or "Wipe 3 shelves" are left alone, and a bare "(20)" is not a value.
+ */
+export function extractPoints(task: string): { text: string; points: number | null } {
+  const m = /^(.*?\S)\s*(?:\[\s*(\d{1,4})\s*(?:gpp|pts|points)?\s*\]|\(\s*(\d{1,4})\s*(?:gpp|pts|points)\s*\)|\|\s*(\d{1,4})\s*(?:gpp|pts|points)?)\s*\.?\s*$/i.exec(task.trim());
+  if (!m) return { text: task.trim(), points: null };
+  return { text: m[1].trim(), points: Math.min(MAX_ITEM_POINTS, Number(m[2] ?? m[3] ?? m[4])) };
+}
+
+/** Strips values off a list of tasks; `points` is keyed by lower-cased task text. */
+export function tasksWithPoints(tasks: string[]): { tasks: string[]; points: Record<string, number> } {
+  const points: Record<string, number> = {};
+  const out = tasks.map((t) => {
+    const x = extractPoints(t);
+    if (x.points != null && x.text) points[x.text.toLowerCase()] = x.points;
+    return x.text || t;
+  });
+  return { tasks: out, points };
+}
+
 export interface ImportRow {
   /** heading text as written; "" = whole house */
   space: string;
   schedule: ParsedSchedule;
   tasks: string[];
+  /** GPP value per task (key = lower-cased task text), when the text gave one */
+  points?: Record<string, number>;
   assignee?: string;
   minutes?: number;
   notes?: string;
@@ -248,13 +273,13 @@ function parseCsvRows(text: string): ParseResult {
   table.slice(1).forEach((r, k) => {
     const line = k + 2;
     const get = (i: number) => (i >= 0 ? (r[i] ?? "").trim() : "");
-    const tasks = splitTasks(get(iTask));
+    const { tasks, points } = tasksWithPoints(splitTasks(get(iTask)));
     const freqText = `${get(iFreq)}${get(iDay) ? ` (${get(iDay)})` : ""}`;
     if (tasks.length === 0) return void warnings.push({ line, text: r.join(","), reason: "No task on this row" });
     const schedule = parseFrequency(freqText) ?? (get(iDay) ? null : null);
     if (!schedule) return void warnings.push({ line, text: r.join(","), reason: `Couldn't read the frequency "${get(iFreq)}"` });
     const minutes = get(iMin) && /^\d+$/.test(get(iMin)) ? Number(get(iMin)) : undefined;
-    rows.push({ space: get(iSpace), schedule, tasks, assignee: get(iWho) || undefined, minutes, notes: get(iNotes) || undefined, line });
+    rows.push({ space: get(iSpace), schedule, tasks, points, assignee: get(iWho) || undefined, minutes, notes: get(iNotes) || undefined, line });
   });
   return { rows, warnings };
 }
@@ -296,8 +321,11 @@ export function parseChoreText(text: string, opts: ParseOptions = {}): ParseResu
     current = null;
   };
   const addRow = (schedule: ParsedSchedule, tasks: string[], line: number, assumed = false) => {
-    const clean = tasks.map(tidyTask).filter(Boolean);
-    if (clean.length) rows.push({ space, schedule, tasks: clean, line, assumed });
+    const split = tasksWithPoints(tasks.map((t) => t.trim().replace(/[.]+$/, "")));
+    const clean = split.tasks.map(tidyTask).filter(Boolean);
+    const points: Record<string, number> = {};
+    for (const [k, v] of Object.entries(split.points)) points[tidyTask(k).toLowerCase()] = v;
+    if (clean.length) rows.push({ space, schedule, tasks: clean, points, line, assumed });
   };
   lines.forEach(({ raw, t, line }, i) => {
     const heading = /^#{1,4}\s*(.+?)\s*#*$/.exec(t);
@@ -371,7 +399,7 @@ export interface KnownChore {
   id: number;
   title: string;
   roomId: number | null;
-  checklist: { id: string; text: string; spaceId?: number | null }[];
+  checklist: { id: string; text: string; spaceId?: number | null; points?: number | null }[];
 }
 export interface PlanOptions {
   /** one chore per task instead of one checklist chore per space + frequency */
@@ -386,7 +414,9 @@ export interface ProposedChore {
   space: { id: number | null; name: string; isNew: boolean };
   schedule: ParsedSchedule;
   scheduleText: string;
-  checklist: { text: string; spaceId?: number | null }[];
+  checklist: { text: string; spaceId?: number | null; points?: number | null }[];
+  /** value for a chore with no checklist (a single task) */
+  points?: number | null;
   category: "cleaning" | "maintenance" | "yard" | "seasonal";
   assignee?: string;
   minutes?: number;
@@ -420,7 +450,7 @@ export function planImport(parsed: ParseResult, known: KnownSpace[], existing: K
   const findSpace = (name: string) => known.find((k) => spaceNorm(k.name) === spaceNorm(name) && k.kind !== "external");
   const everyIds = new Set(opts.everyRoomSpaceIds ?? known.filter((k) => k.kind === "space").map((k) => k.id));
   // group by space + schedule (rows with the same pair merge into one chore)
-  type G = { spaceRaw: string; every: boolean; schedule: ParsedSchedule; tasks: string[]; assignee?: string; minutes?: number; notes?: string; line: number; assumed: boolean };
+  type G = { spaceRaw: string; every: boolean; schedule: ParsedSchedule; tasks: string[]; points: Record<string, number>; assignee?: string; minutes?: number; notes?: string; line: number; assumed: boolean };
   const groups = new Map<string, G>();
   for (const r of parsed.rows) {
     const every = isEveryRoom(r.space);
@@ -429,8 +459,9 @@ export function planImport(parsed: ParseResult, known: KnownSpace[], existing: K
     const g = groups.get(key);
     if (g) {
       for (const t of r.tasks) if (!g.tasks.some((x) => x.toLowerCase() === t.toLowerCase())) g.tasks.push(t);
+      for (const [k, v] of Object.entries(r.points ?? {})) g.points[k] ??= v;
       g.assignee ??= r.assignee; g.minutes ??= r.minutes; g.notes ??= r.notes; g.assumed = g.assumed && !!r.assumed;
-    } else groups.set(key, { spaceRaw, every, schedule: r.schedule, tasks: [...r.tasks], assignee: r.assignee, minutes: r.minutes, notes: r.notes, line: r.line, assumed: !!r.assumed });
+    } else groups.set(key, { spaceRaw, every, schedule: r.schedule, tasks: [...r.tasks], points: { ...(r.points ?? {}) }, assignee: r.assignee, minutes: r.minutes, notes: r.notes, line: r.line, assumed: !!r.assumed });
   }
   const chores: ProposedChore[] = [];
   const newSpaces = new Map<string, string>();
@@ -443,12 +474,13 @@ export function planImport(parsed: ParseResult, known: KnownSpace[], existing: K
     const label = freqLabel(g.schedule);
     const category = guessCategory(g.tasks, g.schedule);
     const prefix = g.every || !g.spaceRaw ? (g.every ? "Every room" : "") : spaceInfo.name;
-    const make = (title: string, items: { text: string; spaceId?: number | null }[]): ProposedChore => {
+    const pts = (t: string) => g.points[t.toLowerCase()] ?? null;
+    const make = (title: string, items: { text: string; spaceId?: number | null; points?: number | null }[], points: number | null = null): ProposedChore => {
       const dupe = existing.find((c) => (c.roomId ?? null) === spaceInfo.id && !spaceInfo.isNew && c.title.trim().toLowerCase() === title.toLowerCase());
       const have = new Set((dupe?.checklist ?? []).map((i) => i.text.trim().toLowerCase()));
       return {
         key: `${n++}:${spaceNorm(spaceInfo.name)}:${title.toLowerCase()}`,
-        title, space: spaceInfo, schedule: g.schedule, scheduleText: scheduleText(g.schedule), checklist: items, category, assignee: g.assignee, minutes: g.minutes, notes: g.notes,
+        title, space: spaceInfo, schedule: g.schedule, scheduleText: scheduleText(g.schedule), checklist: items, ...(points != null ? { points } : {}), category, assignee: g.assignee, minutes: g.minutes, notes: g.notes,
         duplicate: dupe ? { choreId: dupe.id, missing: items.filter((i) => !have.has(i.text.trim().toLowerCase())).map((i) => i.text) } : null,
         line: g.line,
         frequencyAssumed: g.assumed,
@@ -464,12 +496,12 @@ export function planImport(parsed: ParseResult, known: KnownSpace[], existing: K
       // one checklist item per chosen space for each task (house-wide chore)
       const targets = known.filter((k) => k.kind === "space" && everyIds.has(k.id));
       if (targets.length === 0) { warnings.push({ line: g.line, text: g.tasks.join(", "), reason: "\"Every room\" needs at least one space to expand into" }); continue; }
-      const items = g.tasks.flatMap((t) => targets.map((s) => ({ text: `${t} (${s.name})`, spaceId: s.id })));
+      const items = g.tasks.flatMap((t) => targets.map((s) => ({ text: `${t} (${s.name})`, spaceId: s.id, points: pts(t) })));
       push(make(`Every room — ${label} clean`, items));
     } else if (g.tasks.length === 1 || opts.onePerTask) {
-      for (const t of g.tasks) push(make(prefix ? `${prefix} — ${t}` : t, []));
+      for (const t of g.tasks) push(make(prefix ? `${prefix} — ${t}` : t, [], pts(t)));
     } else {
-      push(make(`${prefix || "Whole house"} — ${label} clean`, g.tasks.map((t) => ({ text: t }))));
+      push(make(`${prefix || "Whole house"} — ${label} clean`, g.tasks.map((t) => ({ text: t, points: pts(t) }))));
     }
   }
   return { chores, newSpaces: [...newSpaces.values()], warnings };
@@ -487,9 +519,17 @@ export function guessSpaceType(name: string): "bathroom" | "kitchen" | "living" 
   return "other";
 }
 
-/** Merge: add checklist items the existing chore doesn't have yet (by text, case-insensitive). */
-export function mergeChecklist<T extends { text: string }>(existing: T[], incoming: { text: string; spaceId?: number | null }[], makeItem: (i: { text: string; spaceId?: number | null }) => T): T[] {
+/**
+ * Merge: add checklist items the existing chore doesn't have yet (by text, case-insensitive). An existing item that has
+ * no value of its own picks up the imported one; an item that already has a value is never changed.
+ */
+export function mergeChecklist<T extends { text: string; points?: number | null }>(existing: T[], incoming: { text: string; spaceId?: number | null; points?: number | null }[], makeItem: (i: { text: string; spaceId?: number | null; points?: number | null }) => T): T[] {
+  const byText = new Map(incoming.map((i) => [i.text.trim().toLowerCase(), i]));
   const have = new Set(existing.map((i) => i.text.trim().toLowerCase()));
+  const updated = existing.map((e) => {
+    const inc = byText.get(e.text.trim().toLowerCase());
+    return inc?.points != null && e.points == null ? { ...e, points: inc.points } : e;
+  });
   const add = incoming.filter((i) => !have.has(i.text.trim().toLowerCase())).map(makeItem);
-  return [...existing, ...add];
+  return [...updated, ...add];
 }

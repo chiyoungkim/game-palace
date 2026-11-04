@@ -1,5 +1,7 @@
+import { ChecklistDetails } from "./ChecklistDetails";
+import { TickForm } from "./TickForm";
 import Link from "next/link";
-import { completeChore, skipChore, snoozeChore, toggleChoreItem } from "@/app/actions/chores";
+import { completeChore, skipChore, snoozeChore } from "@/app/actions/chores";
 import { setTaskStatus } from "@/app/actions/house";
 import { CreditSelect, type Person } from "@/components/CreditSelect";
 import { ChoreDone } from "@/components/ChoreDone";
@@ -61,7 +63,7 @@ export function TodoRow({ item, assignee, compact = false, people = [], meId = 0
             {item.group === "overdue" && <span className="badge bg-danger/15 text-danger">{item.overdueDays} day{item.overdueDays === 1 ? "" : "s"} overdue</span>}
             {item.conflict && <span className="badge bg-amber/25 text-walnut" data-testid="guest-conflict">guests here</span>}
           </div>
-          <p className="text-xs text-muted">{meta}{total > 0 ? ` · ${doneCount}/${total}` : ""}</p>
+          <p className="text-xs text-muted">{meta}{total > 0 ? ` · ${doneCount}/${total}` : ""}{item.worth != null && item.kind === "chore" ? <span data-testid="chore-worth"> · {item.worth} GPP</span> : null}</p>
           {total > 0 && <div className="mt-1 h-1 w-full max-w-xs overflow-hidden rounded-full bg-line" aria-hidden><div className="h-full rounded-full bg-brand" style={{ width: `${(doneCount / total) * 100}%` }} /></div>}
           {item.conflict && (
             <p className="mt-1 text-xs text-walnut">
@@ -119,28 +121,28 @@ export function TodoRow({ item, assignee, compact = false, people = [], meId = 0
         )}
       </div>
       {item.kind === "chore" && total > 0 && (
-        <details className="group mt-3 pl-12" open={doneCount > 0 && doneCount < total} data-testid="chore-checklist">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 text-sm font-medium text-brand" data-testid="chore-progress">Checklist {doneCount}/{total} <span aria-hidden className="text-xs transition-transform group-open:rotate-180">▾</span></summary>
+        <ChecklistDetails choreId={item.id} occurrence={item.dueDay} complete={doneCount >= total} label={`Checklist ${doneCount}/${total}`}>
           <ul className="mt-1 grid max-w-[760px] gap-1.5 md:grid-cols-2 xl:grid-cols-3">
             {item.checklist.map((c) => {
               const ticked = item.doneIds.includes(c.id);
               return (
                 <li key={c.id}>
-                  <form action={toggleChoreItem}>
+                  <TickForm ticked={ticked} value={item.itemValues[c.id] ?? null} people={people} meId={meId}>
                     <Hidden name="id" value={item.id} />
                     <input type="hidden" name="occurrence" value={item.dueDay} />
                     <input type="hidden" name="itemId" value={c.id} />
                     <button className={`flex min-h-11 w-full items-center gap-2 rounded-lg border px-2 text-left text-sm hover:bg-black/5 ${ticked ? "border-moss/40 bg-moss/5" : "border-line bg-white"}`} aria-pressed={ticked}>
                       <span aria-hidden className={`grid size-6 shrink-0 place-items-center rounded border ${ticked ? "border-moss bg-moss text-white" : "border-line bg-white"}`}>{ticked ? "✓" : ""}</span>
                       <span className={`min-w-0 flex-1 ${ticked ? "text-muted line-through" : ""}`}>{c.text}</span>
+                      {(ticked ? item.itemPaid[c.id] : item.itemValues[c.id]) != null && <span className="shrink-0 text-[11px] tabular-nums text-muted" data-testid="item-value" title={ticked ? "Awarded when ticked" : "GPP for ticking this"}>+{ticked ? item.itemPaid[c.id] : item.itemValues[c.id]}</span>}
                       {ticked && item.doneBy[c.id] && <span className="grid size-5 shrink-0 place-items-center rounded-full bg-brand/20 text-[10px] font-semibold text-brand" title="Ticked by" data-testid="ticked-by">{item.doneBy[c.id]}</span>}
                     </button>
-                  </form>
+                  </TickForm>
                 </li>
               );
             })}
           </ul>
-        </details>
+        </ChecklistDetails>
       )}
     </li>
   );

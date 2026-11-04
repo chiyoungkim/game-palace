@@ -4,7 +4,8 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from "re
 import { saveChore } from "@/app/actions/chores";
 import { ActionForm, Submit } from "@/components/client";
 import { Check, Field, Hidden } from "@/components/ui";
-import { coveredRoomIds, linesToItems, type ChecklistItem } from "@/lib/chore-checklist";
+import { coveredRoomIds, linesToItems, MAX_ITEM_POINTS, type ChecklistItem } from "@/lib/chore-checklist";
+import { choreTotal } from "@/lib/gpp";
 import { describeSchedule, type ChoreLike, type ChoreRecurrence, type IntervalUnit, type ScheduleType } from "@/lib/chores";
 
 const Ctx = createContext<{ openId: string | null; setOpenId: (id: string | null) => void }>({ openId: null, setOpenId: () => {} });
@@ -57,14 +58,34 @@ export interface ChoreCardItem {
 }
 
 export interface FormOptions {
+  /** GPP: per_item shows a value on every checklist row, per_chore shows the chore-level field instead */
+  pointsMode?: "per_item" | "per_chore";
+  defaultPoints?: number;
   areas: string[];
   rooms: { id: number; name: string; kind: "house" | "space"; floor: string | null }[];
   admins: { id: number; name: string }[];
 }
 
 /** Ordered checklist: add, paste many lines at once, reorder, delete, optional per-item space. "Apply to several spaces" when creating. */
-function ChecklistEditor({ items, onChange, spaces }: { items: ChecklistItem[]; onChange: (i: ChecklistItem[]) => void; spaces: { id: number; name: string }[] }) {
+function ChecklistEditor({ items, onChange, spaces, perItem, inherited, total }: { items: ChecklistItem[]; onChange: (i: ChecklistItem[]) => void; spaces: { id: number; name: string }[]; perItem: boolean; inherited: number; total: number }) {
   const [draft, setDraft] = useState("");
+  const [bulk, setBulk] = useState("");
+  const setPoints = (id: string, raw: string) =>
+    onChange(items.map((x) => {
+      if (x.id !== id) return x;
+      const { points: _drop, ...rest } = x;
+      void _drop;
+      if (raw === "") return rest;
+      const n = Math.max(0, Math.min(MAX_ITEM_POINTS, Math.round(Number(raw))));
+      return Number.isFinite(n) ? { ...rest, points: n } : rest;
+    }));
+  const nudge = (it: ChecklistItem, d: number) => setPoints(it.id, String(Math.max(0, Math.min(MAX_ITEM_POINTS, (it.points ?? inherited) + d))));
+  const setAll = (raw: string) => onChange(items.map((x) => {
+    const { points: _drop, ...rest } = x;
+    void _drop;
+    const n = Math.max(0, Math.min(MAX_ITEM_POINTS, Math.round(Number(raw))));
+    return raw === "" || !Number.isFinite(n) ? rest : { ...rest, points: n };
+  }));
   const add = (text: string) => {
     const more = linesToItems(text);
     if (more.length) onChange([...items, ...more]);
@@ -84,10 +105,17 @@ function ChecklistEditor({ items, onChange, spaces }: { items: ChecklistItem[]; 
       {items.length > 0 && (
         <ol className="space-y-1">
           {items.map((it, i) => (
-            <li key={it.id} className="flex items-center gap-1.5" data-testid="checklist-row">
-              <input className="input min-w-0 flex-1" value={it.text} aria-label={`Item ${i + 1}`} onChange={(e) => onChange(items.map((x) => (x.id === it.id ? { ...x, text: e.target.value } : x)))} />
+            <li key={it.id} className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line/60 p-1.5 sm:border-0 sm:p-0" data-testid="checklist-row">
+              <input className="input min-h-11 min-w-0 basis-full sm:basis-0 sm:flex-1" value={it.text} aria-label={`Item ${i + 1}`} onChange={(e) => onChange(items.map((x) => (x.id === it.id ? { ...x, text: e.target.value } : x)))} />
+              {perItem && (
+                <span className="flex items-center gap-1" data-testid="item-points">
+                  <button type="button" className="btn btn-sm min-h-11 min-w-11" onClick={() => nudge(it, -5)} aria-label={`Item ${i + 1}: 5 less GPP`}>−5</button>
+                  <input type="number" inputMode="numeric" min={0} max={MAX_ITEM_POINTS} className="input min-h-11 w-20 shrink-0 text-center" value={it.points ?? ""} placeholder={String(inherited)} aria-label={`GPP for item ${i + 1} (blank = ${inherited})`} data-testid="item-points-input" onChange={(e) => setPoints(it.id, e.target.value)} />
+                  <button type="button" className="btn btn-sm min-h-11 min-w-11" onClick={() => nudge(it, 5)} aria-label={`Item ${i + 1}: 5 more GPP`}>+5</button>
+                </span>
+              )}
               {spaces.length > 0 && (
-                <select className="input w-32 shrink-0 text-xs" aria-label="Item space" value={it.spaceId ?? ""} onChange={(e) => onChange(items.map((x) => (x.id === it.id ? { ...x, spaceId: e.target.value ? Number(e.target.value) : null } : x)))}>
+                <select className="input min-h-11 w-32 shrink-0 text-xs" aria-label="Item space" value={it.spaceId ?? ""} onChange={(e) => onChange(items.map((x) => (x.id === it.id ? { ...x, spaceId: e.target.value ? Number(e.target.value) : null } : x)))}>
                   <option value="">No space</option>
                   {spaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
                 </select>
@@ -98,6 +126,16 @@ function ChecklistEditor({ items, onChange, spaces }: { items: ChecklistItem[]; 
             </li>
           ))}
         </ol>
+      )}
+      {perItem && items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-cream/60 p-2 text-sm" data-testid="checklist-total-bar">
+          <span className="font-semibold text-walnut" data-testid="checklist-total">This chore is worth {total} GPP</span>
+          <span className="ml-auto flex items-center gap-1.5">
+            <label className="text-xs text-muted" htmlFor="bulk-points">Set all to…</label>
+            <input id="bulk-points" type="number" inputMode="numeric" min={0} max={MAX_ITEM_POINTS} className="input min-h-11 w-20 text-center" value={bulk} placeholder={String(inherited)} onChange={(e) => setBulk(e.target.value)} data-testid="bulk-points" />
+            <button type="button" className="btn btn-sm min-h-11" onClick={() => setAll(bulk)} data-testid="bulk-points-apply">{bulk === "" ? "Clear all" : "Apply"}</button>
+          </span>
+        </div>
       )}
       <div className="flex flex-col gap-1.5 sm:flex-row">
         <textarea className="input min-h-10 flex-1" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add an item, or paste several lines at once" aria-label="New checklist items" data-testid="checklist-draft"
@@ -175,6 +213,10 @@ function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; optio
     return describeSchedule(like);
   }, [v]);
   const r = v.recurrence;
+  const perItem = (options.pointsMode ?? "per_item") === "per_item";
+  const defaultPts = options.defaultPoints ?? 10;
+  const inherited = v.pointsPerItem ?? defaultPts;
+  const total = choreTotal({ pointsMode: options.pointsMode ?? "per_item", defaultPoints: defaultPts }, { points: v.points, pointsPerItem: v.pointsPerItem, checklistLength: v.checklist.length, checklist: v.checklist });
   return (
     <ActionForm action={saveChore} className="space-y-4" onSuccess={() => setOpenId(null)} aria-label={v.id ? `Edit ${values.title}` : "Add chore"} data-card={cardId}>
       {v.id && <Hidden name="id" value={v.id} />}
@@ -193,8 +235,14 @@ function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; optio
           </select>
         </Field>
         <Field label="Takes about (minutes)"><input type="number" min={1} name="estimatedMinutes" className="input" value={v.estimatedMinutes ?? ""} onChange={(e) => set("estimatedMinutes", e.target.value ? Number(e.target.value) : null)} /></Field>
-        <Field label="GPP for the whole chore (optional)" hint="Used in per-chore mode. Blank = the default."><input type="number" min={0} max={10000} name="points" className="input" value={v.points ?? ""} onChange={(e) => set("points", e.target.value ? Number(e.target.value) : null)} /></Field>
-        <Field label="GPP per checklist item (optional)" hint="Used in per-item mode. Blank = the default."><input type="number" min={0} max={10000} name="pointsPerItem" className="input" value={v.pointsPerItem ?? ""} onChange={(e) => set("pointsPerItem", e.target.value ? Number(e.target.value) : null)} /></Field>
+        {(!perItem || v.checklist.length === 0) && (
+          <Field label="GPP for the whole chore (optional)" hint={perItem ? "This chore has no checklist, so it counts as one item. Blank = the default." : "Used in per-chore mode. Blank = the default."}><input type="number" min={0} max={10000} name="points" className="input" value={v.points ?? ""} placeholder={String(v.pointsPerItem ?? defaultPts)} onChange={(e) => set("points", e.target.value ? Number(e.target.value) : null)} data-testid="chore-points" /></Field>
+        )}
+        {!(!perItem || v.checklist.length === 0) && <input type="hidden" name="points" value={v.points ?? ""} />}
+        {!perItem && <input type="hidden" name="pointsPerItem" value={v.pointsPerItem ?? ""} />}
+        {perItem && (
+          <Field label="GPP per checklist item (optional)" hint="Items without their own value use this. Blank = the default."><input type="number" min={0} max={10000} name="pointsPerItem" className="input" value={v.pointsPerItem ?? ""} placeholder={String(defaultPts)} onChange={(e) => set("pointsPerItem", e.target.value ? Number(e.target.value) : null)} data-testid="chore-points-per-item" /></Field>
+        )}
       </div>
 
       <fieldset className="space-y-3 rounded-lg border border-line bg-cream/50 p-3">
@@ -284,7 +332,7 @@ function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; optio
         <p className="text-sm font-medium text-walnut" data-testid="chore-schedule-summary">{summary}</p>
       </fieldset>
 
-      <ChecklistEditor items={v.checklist} onChange={(items) => set("checklist", items)} spaces={options.rooms} />
+      <ChecklistEditor items={v.checklist} onChange={(items) => set("checklist", items)} spaces={options.rooms} perItem={perItem} inherited={inherited} total={total} />
 
       <Field label="Notes"><textarea name="notes" rows={2} className="input" value={v.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Filter size, where the supplies are…" /></Field>
       <input type="hidden" name="description" value={v.description} />
