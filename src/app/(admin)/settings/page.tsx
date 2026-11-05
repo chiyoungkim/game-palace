@@ -15,6 +15,7 @@ import Link from "next/link";
 import { SettingsTabs } from "@/components/SettingsTabs";
 import { Check, Field, PageHeader, Section, StorageStatus } from "@/components/ui";
 import { storageStatus } from "@/lib/blob-token";
+import { probeBlobAccess } from "@/lib/blob-store";
 import { ensureSettings } from "@/lib/data";
 import { desc } from "drizzle-orm";
 import { getDb, schema } from "@/db";
@@ -34,7 +35,7 @@ export default async function SettingsPage() {
     <div className="max-w-5xl">
       <PageHeader title="Settings" />
       <SettingsTabs current="general" />
-      <StorageStatus {...storageStatus()} />
+      <StorageStatus {...storageStatus(process.env, await probeBlobAccess())} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="House">
           <ActionForm action={saveSettings} className="space-y-3">

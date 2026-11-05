@@ -1,4 +1,5 @@
 type Env = Record<string, string | undefined>;
+export type BlobAccess = "private" | "public";
 
 export const BLOB_FIX = "connect a Blob store to this project (Storage tab) so BLOB_READ_WRITE_TOKEN is set, then redeploy";
 export const BLOB_MISSING_BACKUPS = `Backups need Vercel Blob storage: ${BLOB_FIX}`;
@@ -23,8 +24,8 @@ export function localDiskAllowed(env: Env = process.env): boolean {
   return true;
 }
 
-export function storageStatus(env: Env = process.env): { connected: boolean; text: string } {
-  if (resolveBlobToken(env)) return { connected: true, text: "Connected (Vercel Blob)" };
+export function storageStatus(env: Env = process.env, access: BlobAccess | null = null): { connected: boolean; text: string } {
+  if (resolveBlobToken(env)) return { connected: true, text: `Connected (Vercel Blob${access ? `, ${access}` : ""})` };
   if (localDiskAllowed(env)) return { connected: false, text: "Not connected, using this computer's disk (local development only)" };
   return { connected: false, text: `Not connected: ${BLOB_FIX}` };
 }

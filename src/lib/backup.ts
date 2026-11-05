@@ -4,6 +4,7 @@ import path from "node:path";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { exportDatabase, latestSchemaVersion, packBackup, selectBackupsToKeep, unpackBackup } from "./backup-core";
+import { blobDelete, blobPut, blobReadBuffer } from "./blob-store";
 import { BLOB_MISSING_BACKUPS, localDiskAllowed, resolveBlobToken } from "./blob-token";
 import { parseKey } from "./crypto";
 import { errorMessage, errorStack, reportError } from "./errors";
@@ -25,20 +26,15 @@ function defaultStore(): BlobStore {
   if (token) {
     return {
       async put(pathname, data) {
-        const { put } = await import("@vercel/blob");
-        // The store is shared with game photos (public). The path is random and the content is encrypted.
-        const b = await put(pathname, data, { access: "public", token, addRandomSuffix: false, contentType: "application/octet-stream" });
+        // The files are AES-256-GCM encrypted already. Private stores are preferred; public ones still work (see blob-store.ts).
+        const b = await blobPut(pathname, data, { token, contentType: "application/octet-stream" });
         return { url: b.url };
       },
       async get(url) {
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok) throw new Error(`Could not read the backup file (${res.status})`);
-        return Buffer.from(await res.arrayBuffer());
+        return blobReadBuffer(url, { token });
       },
       async del(urls) {
-        if (urls.length === 0) return;
-        const { del } = await import("@vercel/blob");
-        await del(urls, { token });
+        await blobDelete(urls, { token });
       },
     };
   }

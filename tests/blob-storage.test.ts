@@ -72,11 +72,11 @@ describe("no disk fallback on Vercel", () => {
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "");
     const { saveUpload } = await import("@/lib/uploads");
     await expect(saveUpload(png())).rejects.toThrow(BLOB_MISSING_UPLOADS);
-    const put = vi.fn(async () => ({ url: "https://blob.example/games/x.png" }));
+    const put = vi.fn(async () => ({ url: "https://blob.example/games/x.png", pathname: "games/x.png" }));
     vi.doMock("@vercel/blob", () => ({ put }));
     vi.stubEnv("GP_BLOB_READ_WRITE_TOKEN", "tok-prefixed");
-    await expect(saveUpload(png())).resolves.toBe("https://blob.example/games/x.png");
-    expect(put).toHaveBeenCalledWith(expect.stringMatching(/^games\//), expect.anything(), { access: "public", token: "tok-prefixed" });
+    await expect(saveUpload(png())).resolves.toBe("/api/uploads/blob/games/x.png");
+    expect(put).toHaveBeenCalledWith(expect.stringMatching(/^games\//), expect.anything(), expect.objectContaining({ access: "private", token: "tok-prefixed" }));
     vi.doUnmock("@vercel/blob");
   });
 

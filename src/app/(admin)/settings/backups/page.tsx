@@ -5,6 +5,7 @@ import { backupNow } from "@/app/actions/backups";
 import { ActionForm, Submit } from "@/components/client";
 import { PageHeader, Section, StorageStatus } from "@/components/ui";
 import { storageStatus } from "@/lib/blob-token";
+import { probeBlobAccess } from "@/lib/blob-store";
 import { getDb, schema } from "@/db";
 import { requireAdminPage } from "@/lib/authz";
 import { ensureSettings } from "@/lib/data";
@@ -23,7 +24,7 @@ export default async function BackupsPage() {
     <div className="max-w-5xl">
       <PageHeader title="Backups" subtitle={<>Encrypted copies of everything in the database, made every day. <Link className="link" href="/settings">Back to settings</Link></>} />
       <SettingsTabs current="backups" />
-      <StorageStatus {...storageStatus()} />
+      <StorageStatus {...storageStatus(process.env, await probeBlobAccess())} />
       {!keyOk && (
         <div className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger" role="alert" data-testid="no-key">
           BACKUP_ENCRYPTION_KEY isn&apos;t set, so no backups are being made. See the README (&quot;Backups&quot;) for the one-line command that makes a key.
