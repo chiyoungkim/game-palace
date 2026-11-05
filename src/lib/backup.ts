@@ -4,6 +4,7 @@ import path from "node:path";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { exportDatabase, latestSchemaVersion, packBackup, selectBackupsToKeep, unpackBackup } from "./backup-core";
+import { BLOB_MISSING_BACKUPS, localDiskAllowed, resolveBlobToken } from "./blob-token";
 import { parseKey } from "./crypto";
 import { errorMessage, errorStack, reportError } from "./errors";
 
@@ -20,7 +21,7 @@ export const setBlobStore = (s: BlobStore | null) => { override = s; };
 const BACKUP_DIR = path.join(process.cwd(), ".backups");
 
 function defaultStore(): BlobStore {
-  const token = process.env.BLOB_READ_WRITE_TOKEN;
+  const token = resolveBlobToken();
   if (token) {
     return {
       async put(pathname, data) {
@@ -41,6 +42,7 @@ function defaultStore(): BlobStore {
       },
     };
   }
+  if (!localDiskAllowed()) throw new Error(BLOB_MISSING_BACKUPS);
   // local development: files under ./.backups
   return {
     async put(pathname, data) {
@@ -86,15 +88,17 @@ export async function runBackup(trigger: "daily" | "manual" = "daily", now: Date
     return fail(message);
   }
   try {
+    const target = store(); // fails fast (before exporting) when no storage is available
     const doc = await exportDatabase(db, now);
     const { encrypted } = packBackup(doc, key);
     const pathname = `backups/${randomBytes(24).toString("hex")}/gp-${now.toISOString().slice(0, 10)}.json.gz.enc`;
-    const blob = await store().put(pathname, encrypted);
+    const blob = await target.put(pathname, encrypted);
     const [row] = await db.insert(schema.backups).values({ key: pathname, blobUrl: blob.url, size: encrypted.length, rowCounts: doc.rowCounts, schemaVersion: doc.schemaVersion, status: "ok", trigger, createdAt: now }).returning();
     const pruned = await pruneBackups(now);
     return { ok: true, id: row.id, size: encrypted.length, pruned };
   } catch (e) {
-    const message = `Backup failed: ${errorMessage(e)}`;
+    const msg = errorMessage(e);
+    const message = msg === BLOB_MISSING_BACKUPS ? msg : `Backup failed: ${msg}`;
     await reportError({ source: "backup", route: "backup:run", message, stack: errorStack(e) });
     return fail(message);
   }

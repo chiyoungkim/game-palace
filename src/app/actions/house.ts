@@ -8,6 +8,7 @@ import { ensureSettings, newToken } from "@/lib/data";
 import { checkbox, idField, localDateTime, optStr, parseForm, reqInt, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
 import { getCurrentUser } from "@/lib/authz";
 import { cleaningPoints } from "@/lib/gpp";
+import { autoCompleteTask, reopenAutoTask } from "@/lib/chore-auto";
 import { TICK_AS_COOKIE, earn, isOptedIn, resolveCredit, reverseSource } from "@/lib/gpp-data";
 import { cookies } from "next/headers";
 import { syncCleaning } from "@/lib/sync";
@@ -38,6 +39,7 @@ const settingsForm = z.object({
   adminEmailRequests: checkbox,
   adminEmailComments: checkbox,
   adminEmailDigest: checkbox,
+  autoCompleteChores: checkbox,
 });
 
 export async function saveSettings(_prev: ActionState, fd: FormData): Promise<ActionState> {
@@ -198,10 +200,15 @@ export async function toggleChecklist(fd: FormData) {
   const db = await getDb();
   const t = (await db.select().from(schema.cleaningTasks).where(eq(schema.cleaningTasks.id, parsed.data.id as number)))[0];
   if (!t) return;
+  const me = await getCurrentUser();
   const done = new Set(t.checklistDone);
-  if (done.has(parsed.data.index)) done.delete(parsed.data.index);
+  const unticking = done.has(parsed.data.index);
+  if (unticking) done.delete(parsed.data.index);
   else done.add(parsed.data.index);
-  await db.update(schema.cleaningTasks).set({ checklistDone: [...done].sort((a, b) => a - b) }).where(eq(schema.cleaningTasks.id, t.id));
+  const next = { ...t, checklistDone: [...done].sort((a, b) => a - b) };
+  await db.update(schema.cleaningTasks).set({ checklistDone: next.checklistDone }).where(eq(schema.cleaningTasks.id, t.id));
+  if (unticking) await reopenAutoTask(next, me?.id ?? null);
+  else await autoCompleteTask(next, { creditedUserId: resolveCredit(null, (await cookies()).get(TICK_AS_COOKIE)?.value, me?.id ?? null), createdById: me?.id ?? null });
   refresh();
 }
 
@@ -221,7 +228,7 @@ export async function setTaskStatus(fd: FormData) {
   if (before.status === "done" && status !== "done") await reverseSource("cleaning_task", id, me?.id ?? null, "Task reopened");
   await db
     .update(schema.cleaningTasks)
-    .set({ status, doneAt: status === "todo" ? null : new Date(), ...(status === "done" && before.status !== "done" ? { creditedUserId, pointsAwarded: points } : {}), ...(status !== "done" ? { creditedUserId: null, pointsAwarded: null } : {}) })
+    .set({ status, doneAt: status === "todo" ? null : new Date(), ...(status === "done" && before.status !== "done" ? { creditedUserId, pointsAwarded: points } : {}), ...(status !== "done" ? { creditedUserId: null, pointsAwarded: null, autoCompleted: false } : {}) })
     .where(eq(schema.cleaningTasks.id, id));
   if (points && creditedUserId) await earn({ userId: creditedUserId, points, sourceType: "cleaning_task", sourceId: id, createdById: me?.id ?? null });
   refresh();

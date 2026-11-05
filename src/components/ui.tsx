@@ -116,3 +116,12 @@ export function LinkButton({ href, children, primary }: { href: string; children
 export function Hidden({ name, value }: { name: string; value: string | number }) {
   return <input type="hidden" name={name} value={value} />;
 }
+
+/** "Photo & backup storage: Connected (Vercel Blob)" status line for Settings. */
+export function StorageStatus({ connected, text }: { connected: boolean; text: string }) {
+  return (
+    <p className={`mb-4 rounded-xl border px-4 py-2.5 text-sm ${connected ? "border-moss/30 bg-moss/10 text-moss" : "border-amber/40 bg-amber/10 text-[#7a5200]"}`} role={connected ? "status" : "alert"} data-testid="storage-status" data-connected={connected ? "1" : "0"}>
+      <span className="font-medium">Photo &amp; backup storage:</span> {text}
+    </p>
+  );
+}

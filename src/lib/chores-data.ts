@@ -1,5 +1,6 @@
 import { asc, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { autoCompleteCaughtUp } from "./chore-auto";
 import { guestConflict, nextDue, type Due, type DueState } from "./chores";
 import { ensureSettings } from "./data";
 import { choreTotal, cleaningPoints, donePoints, itemValue, modeOf } from "./gpp";
@@ -52,6 +53,7 @@ export interface ChoreState {
 
 /** Everything the chore screens need, computed once per request. */
 export async function loadChores(now: Date = new Date()) {
+  await autoCompleteCaughtUp(now); // fully-ticked occurrences that never got Done are completed here (idempotent)
   const db = await getDb();
   const settings = await ensureSettings();
   const tz = settings.timezone;

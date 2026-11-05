@@ -13,7 +13,8 @@ import { appUrl } from "@/lib/auth";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import Link from "next/link";
 import { SettingsTabs } from "@/components/SettingsTabs";
-import { Check, Field, PageHeader, Section } from "@/components/ui";
+import { Check, Field, PageHeader, Section, StorageStatus } from "@/components/ui";
+import { storageStatus } from "@/lib/blob-token";
 import { ensureSettings } from "@/lib/data";
 import { desc } from "drizzle-orm";
 import { getDb, schema } from "@/db";
@@ -33,6 +34,7 @@ export default async function SettingsPage() {
     <div className="max-w-5xl">
       <PageHeader title="Settings" />
       <SettingsTabs current="general" />
+      <StorageStatus {...storageStatus()} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="House">
           <ActionForm action={saveSettings} className="space-y-3">
@@ -52,6 +54,7 @@ export default async function SettingsPage() {
                 <Field label="Requests up to (days ahead)" hint="183 is about 6 months."><input type="number" min={1} name="maxRequestAheadDays" className="input" defaultValue={s.maxRequestAheadDays} /></Field>
               </div>
             </fieldset>
+            <Check name="autoCompleteChores" label="Auto-complete chores when every checklist item is ticked" defaultChecked={s.autoCompleteChores} />
             <fieldset className="space-y-1 rounded-lg border border-line p-3">
               <legend className="px-1 text-sm font-semibold text-walnut">Email me about</legend>
               <p className="text-xs text-muted">Everything always shows in the app. Email needs RESEND_API_KEY and EMAIL_FROM (see README). <Link className="link" href="/house-guide">Edit the house guide</Link></p>

@@ -9,6 +9,7 @@ import { getCurrentUser } from "@/lib/authz";
 import { nextDue } from "@/lib/chores";
 import { ensureSettings } from "@/lib/data";
 import { checkbox, formObject, idField, localDate, optInt, optStr, parseForm, reqStr, requireAdmin, type ActionState } from "@/lib/forms";
+import { autoCompleteOccurrence, lastTick, reopenAutoCompleted } from "@/lib/chore-auto";
 import { copyChecklist, normalizeChecklist, newItemId, withRoomItems } from "@/lib/chore-checklist";
 import { guessSpaceType, mergeChecklist, parseChoreText, planImport, type ImportWarning, type ParseOptions, type PlanOptions, type ProposedChore } from "@/lib/chore-import";
 import { dayKey, parseLocalInput, shiftDayKey } from "@/lib/time";
@@ -262,7 +263,18 @@ export async function deleteChoreCompletion(fd: FormData) {
   const parsed = parseForm(z.object({ id: idField.refine((v) => v != null) }), fd);
   if (!parsed.ok) return;
   const db = await getDb();
-  await reverseSource("chore_completion", parsed.data.id as number, (await getCurrentUser())?.id ?? null, "Completion removed");
+  const me = await getCurrentUser();
+  const comp = (await db.select().from(schema.choreCompletions).where(eq(schema.choreCompletions.id, parsed.data.id as number)))[0];
+  if (comp?.autoCompleted && comp.forDate) {
+    // removing an automatic completion unticks the item that finished the list, otherwise it would simply complete again
+    const ticks = await db.select().from(schema.choreChecklistProgress).where(and(eq(schema.choreChecklistProgress.choreId, comp.choreId), eq(schema.choreChecklistProgress.occurrenceKey, comp.forDate)));
+    const last = lastTick(ticks);
+    if (last) {
+      await db.delete(schema.choreChecklistProgress).where(eq(schema.choreChecklistProgress.id, last.id));
+      await reverseSource("checklist_item", last.id, me?.id ?? null, "Item unticked");
+    }
+  }
+  await reverseSource("chore_completion", parsed.data.id as number, me?.id ?? null, "Completion removed");
   await db.delete(schema.choreCompletions).where(and(eq(schema.choreCompletions.id, parsed.data.id as number)));
   await calendarTouched("chores");
   refresh();
@@ -292,6 +304,7 @@ export async function toggleChoreItem(fd: FormData) {
   if (existing.length) {
     await db.delete(schema.choreChecklistProgress).where(eq(schema.choreChecklistProgress.id, existing[0].id));
     await reverseSource("checklist_item", existing[0].id, me?.id ?? null, "Item unticked");
+    await reopenAutoCompleted(chore.id, key.occurrenceKey, me?.id ?? null); // an auto-completed occurrence is open again
   } else {
     // each tick credits the person who ticked it: the signed-in admin, or whoever "Ticking as" names on a shared device
     const creditTo = resolveCredit(parsed.data.credit, (await cookies()).get(TICK_AS_COOKIE)?.value, me?.id ?? null);
@@ -301,6 +314,8 @@ export async function toggleChoreItem(fd: FormData) {
       const settings = await ensureSettings();
       await earn({ userId: creditedUserId, points: tickPoints(settings, { points: chore.points, pointsPerItem: chore.pointsPerItem, checklistLength: chore.checklist.length }, chore.checklist.find((i) => i.id === parsed.data.itemId)), sourceType: "checklist_item", sourceId: row.id, createdById: me?.id ?? null });
     }
+    // that tick may have finished the list: record the completion, credited to whoever ticked last
+    if (row) await autoCompleteOccurrence(chore, key.occurrenceKey, { credit: { userId: creditedUserId }, createdById: me?.id ?? null });
   }
   refresh();
 }

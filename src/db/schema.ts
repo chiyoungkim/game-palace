@@ -88,6 +88,8 @@ export const settings = pgTable("settings", {
   emptyRoomResetDays: integer("empty_room_reset_days").notNull().default(14),
   icsToken: text("ics_token").notNull(),
   includeChoresInCalendar: boolean("include_chores_in_calendar").notNull().default(true),
+  /** record a chore (or guest cleaning task) as done when every checklist item is ticked */
+  autoCompleteChores: boolean("auto_complete_chores").notNull().default(true),
   // guest portal
   guestsCanChooseRoom: boolean("guests_can_choose_room").notNull().default(true),
   maxRequestNights: integer("max_request_nights").notNull().default(14),
@@ -364,6 +366,8 @@ export const cleaningTasks = pgTable("cleaning_tasks", {
   autoKey: text("auto_key"),
   checklist: jsonb("checklist").$type<string[]>().notNull().default([]),
   checklistDone: jsonb("checklist_done").$type<number[]>().notNull().default([]),
+  /** marked done automatically because every checklist item was ticked */
+  autoCompleted: boolean("auto_completed").notNull().default(false),
   creditedUserId: integer("credited_user_id").references(() => users.id, { onDelete: "set null" }),
   pointsAwarded: integer("points_awarded"),
 });
@@ -481,6 +485,8 @@ export const choreCompletions = pgTable("chore_completions", {
   /** who the points went to (null = no one) and how many this completion was worth when it was done */
   creditedUserId: integer("credited_user_id").references(() => users.id, { onDelete: "set null" }),
   pointsAwarded: integer("points_awarded"),
+  /** recorded automatically because the last checklist item was ticked (unticking an item reopens it) */
+  autoCompleted: boolean("auto_completed").notNull().default(false),
   /** The scheduled day (yyyy-MM-dd) this completion satisfies; lets you finish a chore early. */
   forDate: date("for_date"),
 });

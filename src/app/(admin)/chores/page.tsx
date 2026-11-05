@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createSpacesFromAreas, deleteChore, deleteChoreCompletion, unsnoozeChore } from "@/app/actions/chores";
+import { createSpacesFromAreas, deleteChore, deleteChoreCompletion, toggleChoreItem, unsnoozeChore } from "@/app/actions/chores";
 import { ConfirmButton } from "@/components/client";
 import { ChoresAll, type ChoreCardItem, type ChoreFormValues } from "@/components/ChoresAll";
 import { Initial, TodoRow } from "@/components/TodoRow";
@@ -243,7 +243,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                     return (
                       <li key={r.id} className="flex items-start justify-between gap-3 py-2.5">
                         <div className="min-w-0">
-                          <div className="font-medium text-walnut">{ch?.title ?? "Deleted chore"} {r.skipped && <span className="badge bg-muted/15 text-muted">skipped</span>}</div>
+                          <div className="font-medium text-walnut">{ch?.title ?? "Deleted chore"} {r.skipped && <span className="badge bg-muted/15 text-muted">skipped</span>}{r.autoCompleted && <span className="badge bg-moss/15 text-moss" data-testid="auto-badge">auto-completed</span>}</div>
                           <p className="text-xs text-muted">{fmt(r.doneAt, data.tz, "EEE MMM d, h:mm a")}{nameOf(r.doneByUserId) ? ` · ${nameOf(r.doneByUserId)}` : ""}{ch?.area ? ` · ${ch.area}` : ""}{r.cost != null ? ` · ${money(Number(r.cost))}` : ""}</p>
                           {r.note && !r.skipped && <p className="text-sm">{r.note}</p>}
                           {(() => {
@@ -273,6 +273,21 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                               </details>
                             );
                           })()}
+                          {r.autoCompleted && r.forDate && ch && ch.checklist.length > 0 && (
+                            <details className="mt-1 text-xs" data-testid="auto-checklist">
+                              <summary className="cursor-pointer text-muted">Checklist (untick an item to reopen this chore)</summary>
+                              <ul className="mt-1 space-y-1">
+                                {ch.checklist.map((i) => (
+                                  <li key={i.id}>
+                                    <form action={toggleChoreItem}>
+                                      <Hidden name="id" value={ch.id} /><input type="hidden" name="occurrence" value={r.forDate as string} /><input type="hidden" name="itemId" value={i.id} />
+                                      <button className="flex min-h-9 items-center gap-2 text-left" aria-pressed="true"><span aria-hidden className="grid size-5 place-items-center rounded border border-moss bg-moss text-white">✓</span>{i.text}</button>
+                                    </form>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          )}
                           {!r.skipped && <CreditForm type="chore_completion" id={r.id} current={r.creditedUserId} people={gppPeople} />}
                         </div>
                         <form action={deleteChoreCompletion}><Hidden name="id" value={r.id} /><ConfirmButton message="Remove this entry?" className="btn btn-sm">Remove</ConfirmButton></form>
