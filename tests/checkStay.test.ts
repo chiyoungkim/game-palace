@@ -15,11 +15,25 @@ describe("checkStay", () => {
     expect(w[0].severity).toBe("warn");
   });
 
-  it("ROOM_DOUBLE_BOOKED blocks on overlap in same room", () => {
-    const other = stay({ arriveAt: at(24), departAt: at(72) });
+  it("ROOM_DOUBLE_BOOKED is only a warning: friends can share any room", () => {
+    const other = stay({ arriveAt: at(24), departAt: at(72), label: "Alex & Sam" });
     const w = checkStay(stay(), ctx({ approvedStays: [other] }));
     expect(codes(w)).toContain("ROOM_DOUBLE_BOOKED");
-    expect(hasBlock(w)).toBe(true);
+    expect(hasBlock(w)).toBe(false);
+    const msg = w.find((x) => x.code === "ROOM_DOUBLE_BOOKED")!;
+    expect(msg.severity).toBe("warn");
+    expect(msg.message).toMatch(/^Room shared with Alex & Sam \(.+–.+\)\.$/);
+  });
+
+  it("ROOM_OVER_CAPACITY sums every overlapping approved party in the room (any room, house too)", () => {
+    const room = { id: 1, name: "Basement", sleeps: 2, dogFriendly: false };
+    const w = checkStay(stay({ partySize: 3 }), ctx({ room, approvedStays: [stay({ id: 9, arriveAt: at(24), departAt: at(72), partySize: 1 })] }));
+    const cap = w.find((x) => x.code === "ROOM_OVER_CAPACITY")!;
+    expect(cap.severity).toBe("warn");
+    expect(cap.message).toContain("Sleeps 2 — 4 people booked");
+    expect(hasBlock(w)).toBe(false);
+    // a party of 3 alone also exceeds a sleeps-2 room, and nothing blocks
+    expect(hasBlock(checkStay(stay({ partySize: 6 }), ctx({ room })))).toBe(false);
   });
 
   it("does not double-book across different rooms or back-to-back boundaries", () => {

@@ -230,6 +230,23 @@ export const stays = pgTable("stays", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * Everyone on a stay: any number of people (capacity is only a suggestion). One row is the primary guest (mirrors stays.guest_id).
+ * userId = a member; guestName = someone who is not in the system.
+ */
+export const stayGuests = pgTable(
+  "stay_guests",
+  {
+    id: serial("id").primaryKey(),
+    stayId: integer("stay_id").notNull().references(() => stays.id, { onDelete: "cascade" }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    guestName: text("guest_name"),
+    isPrimary: boolean("is_primary").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [unique("stay_guests_stay_user_uq").on(t.stayId, t.userId), index("stay_guests_user_idx").on(t.userId)],
+);
+
 export const stayChangeRequests = pgTable("stay_change_requests", {
   id: serial("id").primaryKey(),
   stayId: integer("stay_id").notNull().references(() => stays.id, { onDelete: "cascade" }),

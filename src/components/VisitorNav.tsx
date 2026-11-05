@@ -15,7 +15,7 @@ function groupsFor(pollDot: boolean, points: boolean): { id: string; label: stri
     { id: "events", label: "Events & polls", dot: pollDot, links: [{ href: "/welcome/events", label: "Events", icon: "🎉" }, { href: "/welcome/polls", label: "Polls", icon: "🗳", dot: pollDot }] },
     { id: "games", label: "Games", links: [{ href: "/shelf", label: "Game library", icon: "🎲" }, { href: "/shelf#requests", label: "My game requests", icon: "📨" }] },
     { id: "house", label: "The house", links: [{ href: "/guide", label: "House guide", icon: "📖" }] },
-    { id: "me", label: "Me", links: [{ href: "/profile", label: "Profile", icon: "🙂" }, { href: "/notifications", label: "Notifications", icon: "🔔" }, ...(points ? [{ href: "/profile#points", label: "Game Palace Points", icon: "⭐" }] : [])] },
+    { id: "me", label: "Me", links: [{ href: "/profile", label: "Profile", icon: "🙂" }, { href: "/welcome/notifications", label: "Notifications", icon: "🔔" }, ...(points ? [{ href: "/profile#points", label: "Game Palace Points", icon: "⭐" }] : [])] },
   ];
 }
 
@@ -71,7 +71,7 @@ export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollD
           </nav>
           <div className="flex items-center gap-2 text-sm">
             {isAdmin && <Link href="/" className="rounded-full border border-white/30 px-3 py-1 text-xs font-semibold lg:hidden" data-testid="back-to-admin-pill">Back to admin</Link>}
-            <Link href="/notifications" aria-label={`Notifications${unread ? `, ${unread} unread` : ""}`} data-testid="bell" className="relative inline-flex size-10 items-center justify-center rounded-lg hover:bg-white/10">
+            <Link href="/welcome/notifications" aria-label={`Notifications${unread ? `, ${unread} unread` : ""}`} data-testid="bell" className="relative inline-flex size-10 items-center justify-center rounded-lg hover:bg-white/10">
               <span aria-hidden>🔔</span>
               {unread > 0 && <span data-testid="bell-count" className="absolute right-0.5 top-0.5 min-w-5 rounded-full bg-brand px-1 text-center text-xs font-bold leading-5 text-white">{unread > 9 ? "9+" : unread}</span>}
             </Link>

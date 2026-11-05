@@ -7,6 +7,8 @@ import { CommentThread } from "@/components/StayParts";
 import { Badge, Empty, PageHeader, Section, Warnings } from "@/components/ui";
 import { requireAdminPage } from "@/lib/authz";
 import { likesLines } from "@/lib/favorites-data";
+import { guestRowsOf, guestUserIds } from "@/lib/stay-guests";
+import { StayGuestsEditor } from "@/components/StayGuestsEditor";
 import { guestLabel, loadHouse, partySizeOf } from "@/lib/data";
 import { fmtRange, fmtShort, nights } from "@/lib/format";
 import { warningsForRequest } from "@/lib/gamewarn";
@@ -15,10 +17,12 @@ import { loadThread } from "@/lib/portal-data";
 import { loadProposedPolls } from "@/lib/polls-data";
 import { decidePollProposal } from "@/app/actions/polls";
 import { describeChange } from "@/lib/requests";
+import { ScrollToFocus } from "@/components/ScrollToFocus";
 
 export const metadata = { title: "Requests · Game Palace" };
 
-export default async function RequestsInbox() {
+export default async function RequestsInbox({ searchParams }: { searchParams: Promise<{ id?: string }> }) {
+  const focus = (await searchParams).id ?? "";
   const admin = await requireAdminPage();
   const viewer = { id: admin.id, role: admin.role, name: admin.name };
   const house = await loadHouse();
@@ -40,7 +44,7 @@ export default async function RequestsInbox() {
   const gameById = new Map(games.map((g) => [g.id, g]));
   const roomName = (id: number) => house.roomById.get(id)?.name ?? "room";
   const bulkable: string[] = [];
-  const likeLine = await likesLines(requested.flatMap((s) => [s.guestId, s.partnerGuestId]).filter((x): x is number => !!x).map((id) => ({ id, name: house.userById.get(id)?.name ?? "" })));
+  const likeLine = await likesLines(requested.flatMap((s) => guestUserIds(s)).map((id) => ({ id, name: house.userById.get(id)?.name ?? "" })));
 
   const stayCards = await Promise.all(
     requested.map(async (s) => {
@@ -72,6 +76,7 @@ export default async function RequestsInbox() {
 
   return (
     <>
+      <ScrollToFocus id={focus} />
       <PageHeader title="Requests" subtitle={total === 0 ? "Nothing waiting." : `${total} waiting for you`} />
       {total === 0 && <Empty>Inbox zero. New stay requests, changes, game requests and event proposals show up here.</Empty>}
       {bulkable.length > 1 && (
@@ -85,7 +90,7 @@ export default async function RequestsInbox() {
           <Section title={`Stay requests (${stayCards.length})`}>
             <ul className="space-y-4" data-testid="stay-requests">
               {stayCards.map(({ s, roomId, warnings, thread }) => (
-                <li key={s.id} className="rounded-xl border border-line p-3 sm:p-4" data-testid="request-card" data-kind="stay">
+                <li key={s.id} id="stay-{s.id}" className={`rounded-xl border p-3 sm:p-4 ${focus === `stay-${s.id}` ? "border-brand ring-2 ring-brand/40" : "border-line"}`} data-testid="request-card" data-kind="stay" data-focused={focus === `stay-${s.id}` ? "1" : undefined}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold text-walnut">{guestLabel(s, house.userById)} <span className="font-normal text-muted">· {partySizeOf(s)} {partySizeOf(s) === 1 ? "person" : "people"}</span></p>
@@ -103,11 +108,12 @@ export default async function RequestsInbox() {
                     {s.staysElsewhere && <li><span className="badge bg-plum/15 text-plum">📍 elsewhere: {s.elsewhereLabel}{s.elsewhereAddress ? ` (${s.elsewhereAddress})` : ""}</span></li>}
                     {s.eventId && <li><span className="badge bg-plum/15 text-plum">for an event</span></li>}
                   </ul>
-                  {[s.guestId, s.partnerGuestId].filter((x): x is number => !!x).map((uid) => likeLine.get(uid) && <p key={uid} className="mt-2 text-sm text-plum" data-testid="likes-line">🔒 🛒 {likeLine.get(uid)}</p>)}
+                  {guestUserIds(s).map((uid) => likeLine.get(uid) && <p key={uid} className="mt-2 text-sm text-plum" data-testid="likes-line">🔒 🛒 {likeLine.get(uid)}</p>)}
                   {(s.guestNotes || s.dietaryNotes || s.plusOneNotes) && (
                     <p className="mt-2 text-sm text-muted">{[s.guestNotes && `“${s.guestNotes}”`, s.dietaryNotes && `Diet: ${s.dietaryNotes}`, s.plusOneNotes && `+1: ${s.plusOneNotes}`].filter(Boolean).join(" · ")}</p>
                   )}
                   <Warnings warnings={warnings} className="mt-2" />
+                  <StayGuestsEditor stayId={s.id} members={house.users.filter((u) => !u.disabled).map((u) => ({ id: u.id, name: u.name }))} userIds={guestUserIds(s)} names={guestRowsOf(s).filter((g) => g.userId == null).map((g) => g.guestName ?? "")} primaryId={s.guestId} />
                   <InboxDecision action={decideStayRequest} id={s.id} rooms={rooms} defaultRoomId={roomId} elsewhere={s.staysElsewhere && !roomId ? s.elsewhereLabel : null} hasWarnings={warnings.length > 0} approveValue="approved" />
                   <div className="mt-3"><CommentThread subjectType="stay" subjectId={s.id} items={th(thread)} title="Conversation" /></div>
                   <p className="mt-2 text-right text-xs"><Link className="link" href={`/stays/${s.id}`}>Open full stay</Link></p>
@@ -121,7 +127,7 @@ export default async function RequestsInbox() {
           <Section title={`Change requests (${changeCards.length})`}>
             <ul className="space-y-4" data-testid="change-requests">
               {changeCards.map(({ c, stay, warnings, thread }) => (
-                <li key={c.id} className="rounded-xl border border-line p-3 sm:p-4" data-testid="request-card" data-kind="change">
+                <li key={c.id} id="change-{c.id}" className={`rounded-xl border p-3 sm:p-4 ${focus === `change-${c.id}` ? "border-brand ring-2 ring-brand/40" : "border-line"}`} data-testid="request-card" data-kind="change" data-focused={focus === `change-${c.id}` ? "1" : undefined}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold text-walnut">{stay ? guestLabel(stay, house.userById) : "Guest"}</p>
@@ -144,7 +150,7 @@ export default async function RequestsInbox() {
           <Section title={`Game requests (${gameCards.length})`}>
             <ul className="space-y-4" data-testid="game-requests">
               {gameCards.map(({ g, warnings, thread }) => (
-                <li key={g.id} className="rounded-xl border border-line p-3 sm:p-4" data-testid="request-card" data-kind="game">
+                <li key={g.id} id="game-{g.id}" className={`rounded-xl border p-3 sm:p-4 ${focus === `game-${g.id}` ? "border-brand ring-2 ring-brand/40" : "border-line"}`} data-testid="request-card" data-kind="game" data-focused={focus === `game-${g.id}` ? "1" : undefined}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold text-walnut">🎲 {gameById.get(g.gameId)?.name ?? "Game"}</p>
@@ -166,7 +172,7 @@ export default async function RequestsInbox() {
           <Section title={`Event proposals (${eventCards.length})`}>
             <ul className="space-y-4" data-testid="event-proposals">
               {eventCards.map(({ e, thread }) => (
-                <li key={e.id} className="rounded-xl border border-line p-3 sm:p-4" data-testid="request-card" data-kind="event">
+                <li key={e.id} id="event-{e.id}" className={`rounded-xl border p-3 sm:p-4 ${focus === `event-${e.id}` ? "border-brand ring-2 ring-brand/40" : "border-line"}`} data-testid="request-card" data-kind="event" data-focused={focus === `event-${e.id}` ? "1" : undefined}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold text-walnut">🎉 {e.title}</p>
@@ -188,7 +194,7 @@ export default async function RequestsInbox() {
           <Section title={`Poll suggestions (${pollProps.length})`}>
             <ul className="space-y-4" data-testid="poll-proposals">
               {pollProps.map((p) => (
-                <li key={p.id} className="rounded-xl border border-line p-3 sm:p-4" data-testid="request-card" data-kind="poll">
+                <li key={p.id} id="poll-{p.id}" className={`rounded-xl border p-3 sm:p-4 ${focus === `poll-${p.id}` ? "border-brand ring-2 ring-brand/40" : "border-line"}`} data-testid="request-card" data-kind="poll" data-focused={focus === `poll-${p.id}` ? "1" : undefined}>
                   <p className="font-semibold text-walnut">🗳 {p.title}</p>
                   <p className="text-sm text-muted">{p.proposer} · {p.kind === "dates" ? "pick a date" : "pick from options"}</p>
                   {p.description && <p className="text-sm">{p.description}</p>}

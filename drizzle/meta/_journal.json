@@ -113,6 +113,13 @@
       "when": 1793545675467,
       "tag": "0015_open_signup",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1793833692706,
+      "tag": "0016_multi_guest_stays",
+      "breakpoints": true
     }
   ]
 }

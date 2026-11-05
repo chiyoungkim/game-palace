@@ -10,6 +10,8 @@ import { likesLines } from "@/lib/favorites-data";
 import { guestLabel, loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { fmtDay, fmtRange, fmtShort, nights } from "@/lib/format";
 import { checkStay, hasBlock } from "@/lib/rules";
+import { StayGuestsEditor } from "@/components/StayGuestsEditor";
+import { guestNamesOf, guestRowsOf, guestUserIds } from "@/lib/stay-guests";
 
 export default async function StayDetail({ params }: { params: Promise<{ id: string }> }) {
   await requireAdminPage();
@@ -28,7 +30,8 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
   const warnings = checkStay(toStayLike(stay, house.userById, house.roomById), ruleContext(house, stay));
   const blocked = hasBlock(warnings);
   const guest = house.userById.get(stay.guestId);
-  const partner = stay.partnerGuestId ? house.userById.get(stay.partnerGuestId) : null;
+  const memberUsers = guestUserIds(stay).map((id) => house.userById.get(id)).filter((u): u is NonNullable<typeof u> => !!u);
+  const party = guestRowsOf(stay);
   const room = stay.roomId ? house.roomById.get(stay.roomId) : null;
   const event = stay.eventId ? house.events.find((e) => e.id === stay.eventId) : null;
   const canDecide = stay.status === "requested" || stay.status === "approved";
@@ -36,9 +39,9 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
   const rows: [string, React.ReactNode][] = [
     ["When", fmtRange(stay.arriveAt, stay.departAt, tz) + ` (${nights(stay.arriveAt, stay.departAt)} nights)`],
     ["Room", room ? `${room.name}${room.bedDescription ? ` — ${room.bedDescription}` : ""}` : "Unassigned"],
-    ["Party", partner ? `${guest?.name} & ${partner.name}` : guest?.name],
+    ["Party", <span key="party" data-testid="stay-party">{party.length} {party.length === 1 ? "person" : "people"}: {guestNamesOf(stay, house.userById).join(", ")}</span>],
     ["Dog", stay.bringingDog ? `${stay.dogCount} dog${stay.dogCount === 1 ? "" : "s"}${guest?.dogNotes ? ` — ${guest.dogNotes}` : ""}` : "No"],
-    ["Pet allergy", guest?.petAllergy || partner?.petAllergy ? "Yes" : "No"],
+    ["Pet allergy", memberUsers.some((u) => u.petAllergy) ? "Yes" : "No"],
     ["Early check-in / late checkout", `${stay.earlyCheckin ? "Early" : "—"} / ${stay.lateCheckout ? "Late" : "—"}`],
     ["Pickup", stay.pickupNeeded ? (stay.pickupDetails ?? "Needed") : "No"],
     ["Dietary", stay.dietaryNotes],
@@ -48,7 +51,7 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
     ["Event", event ? <Link key="e" className="link" href={stay.eventOccurrenceStart ? `/events/${event.id}?o=${encodeURIComponent(stay.eventOccurrenceStart.toISOString())}` : `/events/${event.id}`}>{event.title}{stay.eventOccurrenceStart ? ` · ${fmtDay(stay.eventOccurrenceStart, house.settings.timezone)}` : ""}</Link> : null],
   ];
 
-  const likes = [...(await likesLines([guest, partner].filter((x): x is NonNullable<typeof x> => !!x).map((u) => ({ id: u.id, name: u.name }))) ).values()];
+  const likes = [...(await likesLines(memberUsers.map((u) => ({ id: u.id, name: u.name }))) ).values()];
   return (
     <>
       <PageHeader
@@ -71,6 +74,7 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
             </div>
           )}
           <Section title="Details">
+            <StayGuestsEditor stayId={stay.id} members={house.users.filter((u) => !u.disabled).map((u) => ({ id: u.id, name: u.name }))} userIds={guestUserIds(stay)} names={party.filter((g) => g.userId == null).map((g) => g.guestName ?? "")} primaryId={stay.guestId} />
             <dl className="divide-y divide-line text-sm">
               {rows.filter(([, v]) => v).map(([k, v]) => (
                 <div key={k} className="grid grid-cols-3 gap-3 py-2">

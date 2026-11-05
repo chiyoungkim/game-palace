@@ -1,6 +1,7 @@
 import { and, eq, gte, lte } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { loadHouse } from "./data";
+import { guestUserIds, partyOf } from "./stay-guests";
 import { loadFavorites } from "./favorites-data";
 import { generateGroceries, favoriteTargets, planRegeneration, type GenFavoriteGuest, type GenMeal, type GuestStay } from "./groceries";
 import { favoriteLabel } from "./likes";
@@ -16,6 +17,7 @@ async function loadStays(house: Awaited<ReturnType<typeof loadHouse>>) {
     .map((s) => ({
       ...s,
       inHouse: !(s.roomId != null && house.roomById.get(s.roomId)?.kind === "external"),
+      partySize: partyOf(s),
     }));
 }
 
@@ -31,7 +33,7 @@ export async function loadMealWeek(weekStart: string) {
   ]);
   const stays: (MealStay & { guestId: number; partnerGuestId: number | null })[] = await loadStays(house);
   const present = new Map(days.map((d) => [d, staysPresent(d, tz, stays)]));
-  const ids = [...new Set([...present.values()].flat().flatMap((s) => [s.guestId, s.partnerGuestId]).filter((x): x is number => !!x))];
+  const ids = [...new Set([...present.values()].flat().flatMap((s) => guestUserIds(s)))];
   const favs = await loadFavorites(ids);
   const range = { from: parseLocalInput(days[0], tz), to: parseLocalInput(shiftDayKey(days[6], 1), tz) };
   const occs = expandEvents(house.events.filter((e) => e.status === "confirmed"), house.overrides, range, tz);
@@ -44,7 +46,7 @@ export async function loadMealWeek(weekStart: string) {
     days: days.map((date) => {
       const names = (id: number | null) => (id ? (house.userById.get(id)?.name ?? "Someone") : null);
       const here = present.get(date) ?? [];
-      const people = [...new Set(here.flatMap((s) => [s.guestId, s.partnerGuestId]).filter((x): x is number => !!x))];
+      const people = [...new Set(here.flatMap((s) => guestUserIds(s)))];
       const dayStart = parseLocalInput(date, tz);
       const dayEnd = parseLocalInput(shiftDayKey(date, 1), tz);
       const dayEvents = occs.filter((o) => o.startAt < dayEnd && o.endAt > dayStart).map((o) => ({
@@ -95,7 +97,7 @@ export async function buildGroceryInput(weekStart: string, opts: { includeNearby
     const r = e.recipeId ? recipeById.get(e.recipeId) : undefined;
     return { date: e.date, label: r?.name ?? e.freeText ?? "Meal", servings: entryServings(e, headcount), recipe: r ? { servings: r.servings, ingredients: r.ingredients } : null };
   });
-  const ids = [...new Set(stays.flatMap((s) => [s.guestId, s.partnerGuestId]).filter((x): x is number => !!x))];
+  const ids = [...new Set(stays.flatMap((s) => guestUserIds(s)))];
   let rsvpUserIds: number[] = [];
   if (opts.includeRsvp) {
     const range = { from: parseLocalInput(days[0], tz), to: parseLocalInput(shiftDayKey(days[6], 1), tz) };
@@ -110,6 +112,7 @@ export async function buildGroceryInput(weekStart: string, opts: { includeNearby
     external: !s.inHouse,
     guestName: nameOf(s.guestId),
     partnerName: s.partnerGuestId ? nameOf(s.partnerGuestId) : null,
+    others: guestUserIds(s).filter((id) => id !== s.guestId).map((id) => ({ name: nameOf(id), favorites: favs.get(id) ?? [] })),
     guestFavorites: favs.get(s.guestId) ?? [],
     partnerFavorites: s.partnerGuestId ? (favs.get(s.partnerGuestId) ?? []) : [],
   }));

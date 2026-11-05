@@ -5,6 +5,7 @@ import { requireAdminPage } from "@/lib/authz";
 import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { guestUserIds } from "@/lib/stay-guests";
 import { guestLabel, isLow, partySizeOf, stayPlace, loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { checkStay } from "@/lib/rules";
 import { likesLines } from "@/lib/favorites-data";
@@ -47,7 +48,7 @@ export default async function Dashboard() {
     .filter((m) => m.at >= now && m.at <= in7)
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   const low = house.supplies.filter(isLow);
-  const arrivalLikes = await likesLines(movements.filter((m) => m.kind === "Arrives").flatMap((m) => [m.s.guestId, m.s.partnerGuestId]).filter((x): x is number => !!x).map((id) => ({ id, name: userById.get(id)?.name ?? "" })));
+  const arrivalLikes = await likesLines(movements.filter((m) => m.kind === "Arrives").flatMap((m) => guestUserIds(m.s)).map((id) => ({ id, name: userById.get(id)?.name ?? "" })));
 
   const warned = approved
     .filter((s) => s.departAt > now)
@@ -141,7 +142,7 @@ export default async function Dashboard() {
                   <Badge tone={m.kind === "Arrives" ? "approved" : "todo"}>{m.kind}</Badge>
                   <Link href={`/stays/${m.s.id}`} className="font-medium hover:underline">{guestLabel(m.s, userById)}</Link>
                   <span className="text-sm text-muted">{stayPlace(m.s.roomId, roomById).label}</span>
-                  {m.kind === "Arrives" && [m.s.guestId, m.s.partnerGuestId].filter((x): x is number => !!x).map((uid) => arrivalLikes.get(uid) && <span key={uid} className="basis-full pl-0 text-xs text-plum sm:pl-[10.5rem]" data-testid="likes-line">🔒 🛒 {arrivalLikes.get(uid)}</span>)}
+                  {m.kind === "Arrives" && guestUserIds(m.s).map((uid) => arrivalLikes.get(uid) && <span key={uid} className="basis-full pl-0 text-xs text-plum sm:pl-[10.5rem]" data-testid="likes-line">🔒 🛒 {arrivalLikes.get(uid)}</span>)}
                 </li>
               ))}
             </ul>

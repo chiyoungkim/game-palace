@@ -1,3 +1,4 @@
+import { hasGuest, type StayGuestRow } from "./stay-guests";
 /**
  * Who may see a room's private details (address, host contact, listing link; later also door code / Wi-Fi).
  * ONE pure function, used everywhere details could appear. Never send details to a client unless it returns true.
@@ -16,6 +17,7 @@ export interface DetailsStay {
   roomId: number | null;
   guestId: number;
   partnerGuestId: number | null;
+  guests?: StayGuestRow[];
   status: string;
   departAt: Date;
 }
@@ -29,7 +31,7 @@ export function isStayingThere(viewerId: number, roomId: number, stays: DetailsS
     (s) =>
       s.roomId === roomId &&
       s.status === "approved" && // requested, declined and cancelled stays grant nothing
-      (s.guestId === viewerId || s.partnerGuestId === viewerId) &&
+      hasGuest(s, viewerId) &&
       now.getTime() <= s.departAt.getTime() + DETAILS_GRACE_MS,
   );
 }

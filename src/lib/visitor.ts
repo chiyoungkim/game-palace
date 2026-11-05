@@ -1,5 +1,6 @@
 import { DETAILS_GRACE_MS, canSeeRoomDetails, type DetailsRoom, type DetailsStay, type DetailsViewer } from "./room-access";
 import { buildPalaceItems, type PalaceInput, type PalaceItem } from "./palace";
+import { firstNamesFromMap, hasGuest } from "./stay-guests";
 
 export interface VisitorGame {
   id: number;
@@ -111,7 +112,7 @@ export function buildMyStays(
 ): MyStay[] {
   const roomById = new Map(rooms.map((r) => [r.id, r]));
   return stays
-    .filter((s) => (s.guestId === viewer.id || s.partnerGuestId === viewer.id) && (s.status === "approved" || s.status === "requested") && s.departAt.getTime() + DETAILS_GRACE_MS >= now.getTime())
+    .filter((s) => hasGuest(s, viewer.id) && (s.status === "approved" || s.status === "requested") && s.departAt.getTime() + DETAILS_GRACE_MS >= now.getTime())
     .sort((a, b) => a.arriveAt.getTime() - b.arriveAt.getTime())
     .map((s) => {
       const room = s.roomId ? roomById.get(s.roomId) : undefined;
@@ -154,14 +155,13 @@ export function buildSharedPlaces(
   userNames: Map<number, string>,
   now: Date,
 ): SharedPlace[] {
-  const first = (id: number | null) => (id ? (userNames.get(id) ?? "Someone").trim().split(/\s+/)[0] : null);
   const horizon = now.getTime() + 60 * 86400_000;
   const out: SharedPlace[] = [];
   for (const room of rooms) {
     if (room.kind !== "external") continue;
     if (!canSeeRoomDetails(viewer, room, stays, viewers, now)) continue;
     const mine = stays.some(
-      (s) => s.roomId === room.id && (s.guestId === viewer.id || s.partnerGuestId === viewer.id) && (s.status === "approved" || s.status === "requested") && s.departAt.getTime() + DETAILS_GRACE_MS >= now.getTime(),
+      (s) => s.roomId === room.id && hasGuest(s, viewer.id) && (s.status === "approved" || s.status === "requested") && s.departAt.getTime() + DETAILS_GRACE_MS >= now.getTime(),
     );
     if (mine) continue; // already in "Your stays"
     const there = stays
@@ -177,7 +177,7 @@ export function buildSharedPlaces(
         link: room.link,
         mapsUrl: room.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(room.address)}` : null,
       },
-      stays: there.map((s) => ({ names: [first(s.guestId), first(s.partnerGuestId)].filter(Boolean).join(" & "), arriveAt: s.arriveAt, departAt: s.departAt })),
+      stays: there.map((s) => ({ names: firstNamesFromMap(s, userNames), arriveAt: s.arriveAt, departAt: s.departAt })),
     });
   }
   return out;

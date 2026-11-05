@@ -5,6 +5,7 @@ import { loadHouse } from "@/lib/data";
 import { loadPointsOverview } from "@/lib/gpp-data";
 import { fmtDay } from "@/lib/format";
 import { Badge, Empty, LinkButton, PageHeader } from "@/components/ui";
+import { hasGuest } from "@/lib/stay-guests";
 
 export default async function PeoplePage() {
   const me = await requireAdminPage();
@@ -21,7 +22,7 @@ export default async function PeoplePage() {
         <ul className="grid gap-3 sm:grid-cols-2">
           {people.map((g) => {
             const partner = g.partnerUserId ? house.userById.get(g.partnerUserId) : null;
-            const count = house.stays.filter((s) => (s.guestId === g.id || s.partnerGuestId === g.id) && s.status === "approved").length;
+            const count = house.stays.filter((s) => hasGuest(s, g.id) && s.status === "approved").length;
             return (
               <li key={g.id}>
                 <Link href={`/people/${g.id}`} className={`card block p-4 hover:border-brand/50 ${g.disabled ? "opacity-60" : ""}`}>

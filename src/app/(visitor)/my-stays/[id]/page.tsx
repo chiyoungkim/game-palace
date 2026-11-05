@@ -25,7 +25,7 @@ export default async function StayPage({ params, searchParams }: { params: Promi
   if (!d) notFound();
   const { stay: s, tz, raw } = d;
   const pending = s.status === "requested";
-  const form = pending && sp.edit ? await loadRequestForm(viewer, new Date()) : null;
+  const form = pending && d.isRequester && sp.edit ? await loadRequestForm(viewer, new Date()) : null;
   return (
     <div className="space-y-5">
       <Link href="/my-stays" className="text-sm text-brand hover:underline">← My stays</Link>
@@ -50,6 +50,8 @@ export default async function StayPage({ params, searchParams }: { params: Promi
               arriveAt: toInputValue(raw.arriveAt, tz),
               departAt: toInputValue(raw.departAt, tz),
               withPartner: raw.withPartner,
+              extraUserIds: raw.extraUserIds,
+              extraNames: raw.extraNames,
               placeMode: raw.staysElsewhere ? "elsewhere" : raw.preferredRoomId ? "room" : "palace",
               preferredRoomId: raw.preferredRoomId,
               elsewhereLabel: raw.elsewhereLabel ?? "",
@@ -87,8 +89,8 @@ export default async function StayPage({ params, searchParams }: { params: Promi
             </dl>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            {pending && <Link className="btn btn-sm" href={`/my-stays/${s.id}?edit=1`}>Edit request</Link>}
-            {pending && (
+            {pending && d.isRequester && <Link className="btn btn-sm" href={`/my-stays/${s.id}?edit=1`}>Edit request</Link>}
+            {pending && d.isRequester && (
               <form action={withdrawRequest}>
                 <input type="hidden" name="id" value={s.id} />
                 <ConfirmButton message="Withdraw this request?">Withdraw</ConfirmButton>

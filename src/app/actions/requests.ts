@@ -10,6 +10,7 @@ import { changeWarnings, stayWarnings } from "@/lib/inbox";
 import { notifyUser } from "@/lib/notify";
 import { applyChange } from "@/lib/requests";
 import { hasBlock } from "@/lib/rules";
+import { guestUserIds } from "@/lib/stay-guests";
 import { syncCleaning } from "@/lib/sync";
 import { calendarTouched } from "@/lib/gcal-sync";
 import { warningsForRequest } from "@/lib/gamewarn";
@@ -48,7 +49,7 @@ async function approveStayCore(id: number, o: { roomId: number | null; override:
   const stay = house.stays.find((s) => s.id === id);
   if (!stay || stay.status !== "requested") return { error: "That request is no longer pending." };
   const db = await getDb();
-  const guests = [stay.guestId, ...(stay.partnerGuestId ? [stay.partnerGuestId] : [])];
+  const guests = guestUserIds(stay);
   if (o.decline) {
     await db.update(schema.stays).set({ status: "declined", decidedAt: new Date(), updatedAt: new Date() }).where(eq(schema.stays.id, id));
     await addAdminComment("stay", id, o.message);
@@ -93,7 +94,7 @@ async function decideChangeCore(id: number, o: { approve: boolean; override: boo
   const house = await loadHouse();
   const stay = house.stays.find((s) => s.id === change.stayId);
   if (!stay) return { error: "Stay not found." };
-  const guests = [stay.guestId, ...(stay.partnerGuestId ? [stay.partnerGuestId] : [])];
+  const guests = guestUserIds(stay);
   if (!o.approve) {
     await db.update(schema.stayChangeRequests).set({ status: "declined", decidedAt: new Date() }).where(eq(schema.stayChangeRequests.id, id));
     await addAdminComment("change", id, o.message);

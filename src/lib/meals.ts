@@ -13,6 +13,8 @@ export const currentWeekStart = (now: Date, tz: string) => mondayOf(dayKey(now, 
 export interface MealStay {
   guestId: number;
   partnerGuestId: number | null;
+  /** everyone on the stay (members and name-only guests); when missing: 2 with a partner, else 1 */
+  partySize?: number;
   status: string;
   arriveAt: Date;
   departAt: Date;
@@ -29,7 +31,7 @@ export function staysPresent<T extends MealStay>(day: string, tz: string, stays:
 
 /** Suggested headcount for meals that day: 2 hosts + the people of approved house stays present. */
 export function headcountForDay(day: string, tz: string, stays: MealStay[], hosts = 2): number {
-  return hosts + staysPresent(day, tz, stays).reduce((n, s) => n + (s.partnerGuestId ? 2 : 1), 0);
+  return hosts + staysPresent(day, tz, stays).reduce((n, s) => n + (s.partySize ?? (s.partnerGuestId ? 2 : 1)), 0);
 }
 
 export interface MealEntryLike {

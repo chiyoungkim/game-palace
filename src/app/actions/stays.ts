@@ -1,6 +1,6 @@
 "use server";
 
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -8,6 +8,7 @@ import { getDb, schema } from "@/db";
 import { isSpaceId, loadHouse, ruleContext, toStayLike } from "@/lib/data";
 import { checkbox, idField, localDateTime, optStr, parseForm, requireAdmin, reqInt, type ActionState } from "@/lib/forms";
 import { checkStay, hasBlock } from "@/lib/rules";
+import { guestRows, normalizeGuests, writeStayGuests } from "@/lib/stay-guests";
 import { syncCleaning } from "@/lib/sync";
 import { calendarTouched } from "@/lib/gcal-sync";
 import { parseLocalInput } from "@/lib/time";
@@ -15,7 +16,6 @@ import { parseLocalInput } from "@/lib/time";
 const stayForm = z.object({
   id: idField,
   guestId: idField.refine((v) => v != null, "Pick a guest"),
-  partnerGuestId: idField,
   roomId: idField,
   arriveAt: localDateTime("Arrival"),
   departAt: localDateTime("Departure"),
@@ -56,13 +56,20 @@ export async function saveStay(_prev: ActionState, fd: FormData): Promise<Action
   const arriveAt = parseLocalInput(d.arriveAt, tz);
   const departAt = parseLocalInput(d.departAt, tz);
   if (departAt <= arriveAt) return { error: "Departure must be after arrival." };
-  if (d.partnerGuestId && d.partnerGuestId === d.guestId) return { error: "Partner must be a different person." };
+  // everyone on the stay: members (guestUserId, repeated) and people who are not in the system (guestName, repeated)
+  const people = normalizeGuests([
+    { userId: d.guestId as number },
+    ...fd.getAll("guestUserId").map((v) => ({ userId: Number(v) })),
+    ...fd.getAll("guestName").map((v) => ({ name: String(v) })),
+  ]);
+  const memberIds = people.filter((p): p is { userId: number } => "userId" in p).map((p) => p.userId);
+  const known = new Set(house.users.map((u) => u.id));
+  if (memberIds.some((id) => !known.has(id))) return { error: "One of the people on this stay no longer exists." };
 
   if (await isSpaceId(d.roomId)) return { error: "That is a space, not a bookable room." };
   const linkedEvent = parseLinkedEvent(d.eventId);
   const values = {
     guestId: d.guestId as number,
-    partnerGuestId: d.partnerGuestId,
     roomId: d.roomId,
     arriveAt,
     departAt,
@@ -87,7 +94,7 @@ export async function saveStay(_prev: ActionState, fd: FormData): Promise<Action
     const existing = house.stays.find((s) => s.id === id);
     if (!existing) return { error: "Stay not found." };
     if (existing.status === "approved") {
-      const probe = { ...existing, ...values };
+      const probe = { ...existing, ...values, guests: guestRows(people, d.guestId as number) };
       const w = checkStay(toStayLike(probe, house.userById, house.roomById), ruleContext(house, probe));
       if (hasBlock(w)) return { error: w.filter((x) => x.severity === "block").map((x) => x.message).join(" ") };
     }
@@ -96,6 +103,8 @@ export async function saveStay(_prev: ActionState, fd: FormData): Promise<Action
     const [row] = await db.insert(schema.stays).values({ ...values, status: "requested", source: "host" }).returning({ id: schema.stays.id });
     id = row.id;
   }
+  const saved = await writeStayGuests(id as number, people, d.guestId as number);
+  if (!saved.ok) return { error: saved.error };
   await syncCleaning();
   await calendarTouched("stays");
   refresh();
@@ -175,3 +184,26 @@ export async function assignRoom(fd: FormData) {
   refresh();
 }
 
+
+/** Admin: change who is on a stay (inbox card or stay page). Any number of people; the main guest must be a member. */
+export async function setStayGuests(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const parsed = parseForm(z.object({ id: idField.refine((v) => v != null, "Missing stay"), guestId: idField.refine((v) => v != null, "Choose a main guest") }), fd);
+  if (!parsed.ok) return { error: parsed.error };
+  const db = await getDb();
+  const stay = (await db.select().from(schema.stays).where(eq(schema.stays.id, parsed.data.id as number)))[0];
+  if (!stay) return { error: "Stay not found." };
+  const people = normalizeGuests([
+    { userId: parsed.data.guestId as number },
+    ...fd.getAll("guestUserId").map((v) => ({ userId: Number(v) })),
+    ...fd.getAll("guestName").map((v) => ({ name: String(v) })),
+  ]);
+  const ids = people.filter((p): p is { userId: number } => "userId" in p).map((p) => p.userId);
+  const found = ids.length ? await db.select({ id: schema.users.id }).from(schema.users).where(inArray(schema.users.id, ids)) : [];
+  if (found.length !== ids.length) return { error: "One of those people no longer exists." };
+  const saved = await writeStayGuests(stay.id, people, parsed.data.guestId as number);
+  if (!saved.ok) return { error: saved.error };
+  await calendarTouched("stays");
+  refresh();
+  return { ok: true, message: `Saved: ${people.length} ${people.length === 1 ? "person" : "people"} on this stay.` };
+}

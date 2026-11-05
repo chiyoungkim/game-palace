@@ -16,7 +16,12 @@ export async function proxy(req: NextRequest) {
   } catch {
     session = null;
   }
-  if (session) return NextResponse.next();
+  if (session) {
+    // lets server code (requireAdminPage) send a guest who followed an old /notifications link to their own page
+    const headers = new Headers(req.headers);
+    headers.set("x-gp-path", pathname);
+    return NextResponse.next({ request: { headers } });
+  }
   if (pathname.startsWith("/api/")) return new NextResponse("Unauthorized", { status: 401 });
   const url = req.nextUrl.clone();
   url.pathname = "/login";

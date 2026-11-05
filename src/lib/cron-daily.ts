@@ -8,6 +8,7 @@ import { dailyBggJob } from "./bgg-refresh";
 import { dailyCalendarJob } from "./gcal-sync";
 import { errorsLast24h, runJob } from "./errors";
 import { notifyAdmins, notifyUser } from "./notify";
+import { attachGuests, guestNamesOf, guestUserIds, joinNames } from "./stay-guests";
 import { runPollsDaily } from "./polls-run";
 import { dayKey, shiftDayKey } from "./time";
 
@@ -50,19 +51,18 @@ async function sendReminders(now: Date): Promise<number> {
   const tz = settings.timezone;
   const today = dayKey(now, tz);
   const tomorrow = shiftDayKey(today, 1);
-  const stays = await db.select().from(schema.stays).where(eq(schema.stays.status, "approved"));
+  const stays = await db.select().from(schema.stays).where(eq(schema.stays.status, "approved")).then((r) => attachGuests(r));
   void today;
   let reminders = 0;
   for (const s of stays.filter((x) => dayKey(x.arriveAt, tz) === tomorrow)) {
-    for (const uid of [s.guestId, s.partnerGuestId]) {
-      if (!uid) continue;
+    for (const uid of guestUserIds(s)) {
       const ok = await notifyUser(uid, {
         kind: "reminder",
         category: "reminders",
         title: "See you tomorrow!",
         body: "Your stay at the Game Palace starts tomorrow. Door code, Wi-Fi and house rules are in the house guide.",
         href: "/guide",
-        dedupeKey: `reminder:stay:${s.id}`,
+        dedupeKey: `reminder:stay:${s.id}`, // one per (user, stay): every guest with an account gets one
       });
       if (ok) reminders++;
     }
@@ -75,9 +75,8 @@ async function sendDigest(now: Date): Promise<number> {
   const settings = await ensureSettings();
   const tz = settings.timezone;
   const today = dayKey(now, tz);
-  const stays = await db.select().from(schema.stays).where(eq(schema.stays.status, "approved"));
+  const stays = await db.select().from(schema.stays).where(eq(schema.stays.status, "approved")).then((r) => attachGuests(r));
   const users = await db.select().from(schema.users);
-  const nameOf = (id: number) => users.find((u) => u.id === id)?.name.split(/\s+/)[0] ?? "Someone";
   const [pStays, pChanges, pGames, pEvents, pPolls] = await Promise.all([
     db.select().from(schema.stays).where(eq(schema.stays.status, "requested")),
     db.select().from(schema.stayChangeRequests).where(eq(schema.stayChangeRequests.status, "pending")),
@@ -97,8 +96,8 @@ async function sendDigest(now: Date): Promise<number> {
   if (pending + arrivals.length + departures.length + choresDue + errors + (gppLine ? 1 : 0) > 0) {
     const lines = [
       pending ? `${pending} request${pending === 1 ? "" : "s"} waiting` : null,
-      arrivals.length ? `Arriving today: ${arrivals.map((s) => nameOf(s.guestId)).join(", ")}` : null,
-      departures.length ? `Leaving today: ${departures.map((s) => nameOf(s.guestId)).join(", ")}` : null,
+      arrivals.length ? `Arriving today: ${arrivals.map((s) => joinNames(guestNamesOf(s, new Map(users.map((u) => [u.id, u])), { firstOnly: true }))).join("; ")}` : null,
+      departures.length ? `Leaving today: ${departures.map((s) => joinNames(guestNamesOf(s, new Map(users.map((u) => [u.id, u])), { firstOnly: true }))).join("; ")}` : null,
       choresDue ? `${choresDue} chore${choresDue === 1 ? "" : "s"} due` : null,
       gppLine || null,
       errors ? `${errors} error${errors === 1 ? "" : "s"} in the last 24h (see Settings > Errors)` : null,

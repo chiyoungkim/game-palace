@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { headsUp, requestStay, updateMyRequest } from "@/app/actions/portal";
 import { ActionForm, Submit } from "@/components/client";
 import { Field } from "@/components/ui";
+import { GuestPicker } from "@/components/GuestPicker";
 import type { RequestFormData } from "@/lib/portal-data";
 
 export interface RequestInitial {
@@ -11,6 +12,9 @@ export interface RequestInitial {
   arriveAt: string;
   departAt: string;
   withPartner: boolean;
+  /** other members and name-only guests already on the request */
+  extraUserIds?: number[];
+  extraNames?: string[];
   placeMode: "palace" | "room" | "elsewhere";
   preferredRoomId: number | null;
   elsewhereLabel: string;
@@ -86,6 +90,17 @@ export function RequestForm({ data, initial, edit }: { data: RequestFormData; in
           {!data.partner && <span className="text-xs text-muted">(no partner linked on your profile; ask the hosts)</span>}
         </label>
         {partner && <input type="hidden" name="withPartner" value="on" />}
+        <div className="grid">
+          <GuestPicker
+            members={data.members}
+            initialUserIds={initial.extraUserIds ?? []}
+            initialNames={initial.extraNames ?? []}
+            lockedPrimary
+            excludeIds={data.partnerId ? [data.partnerId] : []}
+            label="Add people"
+            hint="Anyone who is coming with you: pick members who have an account, or type a name. The hosts see the final list."
+          />
+        </div>
         <Toggle name="bringingDog" label="Bringing a dog" checked={dog} onChange={setDog} />
         {dog && <Field label="How many dogs?"><input className="input w-24" type="number" min={1} max={5} name="dogCount" defaultValue={initial.dogCount || 1} /></Field>}
       </fieldset>

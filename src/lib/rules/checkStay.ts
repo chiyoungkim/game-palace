@@ -2,6 +2,9 @@ import type { AvailabilityLike, CheckContext, StayLike, Warning } from "./types"
 
 const HOUR = 3600_000;
 
+const shortDay = (d: Date, tz = "UTC") => new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric" }).format(d);
+const joinNames = (n: string[]) => (n.length <= 1 ? (n[0] ?? "") : `${n.slice(0, -1).join(", ")} & ${n[n.length - 1]}`);
+
 export function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
   return aStart.getTime() < bEnd.getTime() && bStart.getTime() < aEnd.getTime();
 }
@@ -45,13 +48,14 @@ export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
   } else {
     const sameRoom = others.filter((o) => o.roomId === stay.roomId);
     const clash = sameRoom.filter((o) => overlaps(stay.arriveAt, stay.departAt, o.arriveAt, o.departAt));
+    // Rooms are never exclusive: friends can share any room. This is a heads-up, never a blocker.
     if (clash.length > 0) {
+      const names = [...new Set(clash.map((c) => c.label).filter((x): x is string => !!x))];
+      const dates = clash.map((c) => `${shortDay(c.arriveAt, settings.timezone)}–${shortDay(c.departAt, settings.timezone)}`).join(", ");
       warnings.push({
         code: "ROOM_DOUBLE_BOOKED",
-        severity: external ? "warn" : "block",
-        message: external
-          ? `${room?.name ?? "This place"} already has another approved stay during these dates (several friends can share a place).`
-          : `${room?.name ?? "This room"} is already booked by an approved stay during these dates.`,
+        severity: "warn",
+        message: `Room shared with ${names.length ? joinNames(names) : `${clash.length} other stay${clash.length === 1 ? "" : "s"}`} (${dates}).`,
       });
     }
     const buffer = settings.turnoverBufferHours * HOUR;
@@ -71,21 +75,13 @@ export function checkStay(stay: StayLike, ctx: CheckContext): Warning[] {
       });
     }
     if (room && room.sleeps != null) {
-      if (external) {
-        // several approved parties can share an external place: sum who is there at once
-        const peak = peakConcurrent(stay, clash, (s) => s.partySize);
-        if (peak + stay.partySize > room.sleeps) {
-          warnings.push({
-            code: "ROOM_OVER_CAPACITY",
-            severity: "warn",
-            message: `Up to ${peak + stay.partySize} people at ${room.name ?? "this place"} at once, but it sleeps ${room.sleeps}.`,
-          });
-        }
-      } else if (stay.partySize > room.sleeps) {
+      // capacity is only a suggestion: everyone overlapping in this room, at the busiest moment
+      const peak = peakConcurrent(stay, clash, (o) => o.partySize);
+      if (peak + stay.partySize > room.sleeps) {
         warnings.push({
           code: "ROOM_OVER_CAPACITY",
           severity: "warn",
-          message: `Party of ${stay.partySize} but ${room.name ?? "the room"} sleeps ${room.sleeps}.`,
+          message: `Sleeps ${room.sleeps} — ${peak + stay.partySize} people booked${room.name ? ` in ${room.name}` : ""}.`,
         });
       }
     }

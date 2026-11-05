@@ -13,6 +13,7 @@ import { checkbox, idField, localDate, localDateTime, optInt, parseForm, reqStr,
 import { notifyAdmins, notifyUser, CATEGORY_LABEL, type NotifyCategory } from "@/lib/notify";
 import { RATE_LIMIT_MESSAGE, allowCreate } from "@/lib/ratelimit";
 import { requestHeadsUp, validateRequestWindow } from "@/lib/requests";
+import { normalizeGuests, writeStayGuests, type GuestInput } from "@/lib/stay-guests";
 import { parseLocalInput } from "@/lib/time";
 
 const refresh = () => revalidatePath("/", "layout");
@@ -53,7 +54,7 @@ function parseEventRef(v: string | undefined): { eventId: number; start: Date | 
   return { eventId, start: d && !Number.isNaN(d.getTime()) ? d : null };
 }
 
-async function buildStayValues(user: SessionUser, d: z.output<typeof requestForm>): Promise<{ error: string } | { values: Record<string, unknown> }> {
+async function buildStayValues(user: SessionUser, d: z.output<typeof requestForm>, fd: FormData): Promise<{ error: string } | { values: Record<string, unknown>; people: GuestInput[] }> {
   const settings = await ensureSettings();
   const tz = settings.timezone;
   const arriveAt = parseLocalInput(d.arriveAt, tz);
@@ -67,6 +68,15 @@ async function buildStayValues(user: SessionUser, d: z.output<typeof requestForm
     if (!me?.partnerUserId) return { error: "No partner is linked to your profile yet. Ask the hosts to link them, or leave this unticked." };
     partnerGuestId = me.partnerUserId;
   }
+  // who's coming: me, my linked partner, other members I pick (accounts only), and extra names
+  const wanted = fd.getAll("guestUserId").map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0 && n !== user.id && n !== partnerGuestId);
+  const members = wanted.length ? await db.select({ id: schema.users.id }).from(schema.users).where(and(inArray(schema.users.id, wanted), eq(schema.users.disabled, false))) : [];
+  const people = normalizeGuests([
+    { userId: user.id },
+    ...(partnerGuestId ? [{ userId: partnerGuestId }] : []),
+    ...members.map((m) => ({ userId: m.id })),
+    ...fd.getAll("guestName").map((v) => ({ name: String(v) })),
+  ]);
   let preferredRoomId: number | null = null;
   let staysElsewhere = false;
   if (d.placeMode === "room") {
@@ -88,6 +98,7 @@ async function buildStayValues(user: SessionUser, d: z.output<typeof requestForm
     eventOccurrenceStart = ref.start;
   }
   return {
+    people,
     values: {
       guestId: user.id,
       partnerGuestId,
@@ -119,7 +130,7 @@ export async function requestStay(_prev: ActionState, fd: FormData): Promise<Act
   const user = await requireUser();
   const parsed = parseForm(requestForm, fd);
   if (!parsed.ok) return { error: parsed.error };
-  const built = await buildStayValues(user, parsed.data);
+  const built = await buildStayValues(user, parsed.data, fd);
   if ("error" in built) return { error: built.error };
   if (!(await allowCreate(user.id, "stay_request"))) return { error: RATE_LIMIT_MESSAGE };
   const db = await getDb();
@@ -127,7 +138,8 @@ export async function requestStay(_prev: ActionState, fd: FormData): Promise<Act
     .insert(schema.stays)
     .values({ ...(built.values as object), status: "requested", source: "guest" } as typeof schema.stays.$inferInsert)
     .returning({ id: schema.stays.id });
-  await notifyAdmins({ kind: "request", category: "requests", title: `${user.name.split(/\s+/)[0]} requested a stay`, body: "Open the inbox to review warnings and assign a room.", href: "/requests", dedupeKey: `request:stay:${row.id}` });
+  await writeStayGuests(row.id, built.people, user.id);
+  await notifyAdmins({ kind: "request", category: "requests", title: `${user.name.split(/\s+/)[0]} requested a stay${built.people.length > 1 ? ` (${built.people.length} people)` : ""}`, body: "Open the inbox to review warnings and assign a room.", href: `/requests?id=stay-${row.id}`, dedupeKey: `request:stay:${row.id}` });
   refresh();
   redirect(`/my-stays/${row.id}`);
 }
@@ -141,10 +153,11 @@ export async function updateMyRequest(_prev: ActionState, fd: FormData): Promise
   const stay = parsed.data.id ? (await db.select().from(schema.stays).where(eq(schema.stays.id, parsed.data.id)))[0] : undefined;
   if (!stay || stay.guestId !== user.id) return { error: "Request not found." };
   if (stay.status !== "requested") return { error: "Only pending requests can be edited. Ask for a change instead." };
-  const built = await buildStayValues(user, parsed.data);
+  const built = await buildStayValues(user, parsed.data, fd);
   if ("error" in built) return { error: built.error };
   await db.update(schema.stays).set(built.values as Partial<typeof schema.stays.$inferInsert>).where(eq(schema.stays.id, stay.id));
-  await notifyAdmins({ kind: "request", category: "requests", title: `${user.name.split(/\s+/)[0]} updated their stay request`, href: "/requests" });
+  await writeStayGuests(stay.id, built.people, user.id);
+  await notifyAdmins({ kind: "request", category: "requests", title: `${user.name.split(/\s+/)[0]} updated their stay request`, href: `/requests?id=stay-${stay.id}` });
   refresh();
   redirect(`/my-stays/${stay.id}`);
 }
@@ -202,7 +215,7 @@ export async function requestChange(_prev: ActionState, fd: FormData): Promise<A
   const d = parsed.data;
   const db = await getDb();
   const stay = (await db.select().from(schema.stays).where(eq(schema.stays.id, d.stayId as number)))[0];
-  if (!stay || (stay.guestId !== user.id && stay.partnerGuestId !== user.id)) return { error: "Stay not found." };
+  if (!stay || !hasGuest(stay, user.id)) return { error: "Stay not found." };
   if (stay.status !== "approved") return { error: "Only approved stays can have change requests." };
   const pending = await db.select().from(schema.stayChangeRequests).where(and(eq(schema.stayChangeRequests.stayId, stay.id), eq(schema.stayChangeRequests.status, "pending")));
   if (pending.length > 0) return { error: "You already have a change waiting for the hosts. Withdraw it first to send a different one." };
@@ -233,7 +246,7 @@ export async function requestChange(_prev: ActionState, fd: FormData): Promise<A
     .insert(schema.stayChangeRequests)
     .values({ stayId: stay.id, proposedArriveAt: arrive, proposedDepartAt: depart, proposedRoomId: roomId, proposedCancel: d.mode === "cancel", note: d.note, requestedById: user.id })
     .returning({ id: schema.stayChangeRequests.id });
-  await notifyAdmins({ kind: "change", category: "requests", title: `${user.name.split(/\s+/)[0]} asked to ${d.mode === "cancel" ? "cancel" : "change"} a stay`, href: "/requests", dedupeKey: `request:change:${row.id}` });
+  await notifyAdmins({ kind: "change", category: "requests", title: `${user.name.split(/\s+/)[0]} asked to ${d.mode === "cancel" ? "cancel" : "change"} a stay`, href: `/requests?id=change-${row.id}`, dedupeKey: `request:change:${row.id}` });
   refresh();
   return { ok: true, message: "Sent. The hosts will review it." };
 }
@@ -246,7 +259,7 @@ export async function withdrawChange(fd: FormData) {
   const ch = (await db.select().from(schema.stayChangeRequests).where(eq(schema.stayChangeRequests.id, parsed.data.id as number)))[0];
   if (!ch || ch.status !== "pending") return;
   const stay = (await db.select().from(schema.stays).where(eq(schema.stays.id, ch.stayId)))[0];
-  if (!stay || (stay.guestId !== user.id && stay.partnerGuestId !== user.id)) return;
+  if (!stay || !hasGuest(stay, user.id)) return;
   await db.delete(schema.stayChangeRequests).where(eq(schema.stayChangeRequests.id, ch.id));
   refresh();
 }
@@ -317,7 +330,7 @@ export async function proposeEvent(_prev: ActionState, fd: FormData): Promise<Ac
     .insert(schema.events)
     .values({ title: d.title, kind: d.kind, startAt, endAt, expectedHeadcount: d.expectedHeadcount, description: d.description, visibility: "public", status: "proposed", proposedById: user.id })
     .returning({ id: schema.events.id });
-  await notifyAdmins({ kind: "event", category: "requests", title: `${user.name.split(/\s+/)[0]} proposed an event: ${d.title}`, href: "/requests", dedupeKey: `request:event:${row.id}` });
+  await notifyAdmins({ kind: "event", category: "requests", title: `${user.name.split(/\s+/)[0]} proposed an event: ${d.title}`, href: `/requests?id=event-${row.id}`, dedupeKey: `request:event:${row.id}` });
   refresh();
   return { ok: true, message: "Proposed! The hosts will let you know." };
 }
@@ -346,14 +359,14 @@ export async function requestGame(_prev: ActionState, fd: FormData): Promise<Act
   let stayId: number | null = null;
   if (d.stayId) {
     const stay = (await db.select().from(schema.stays).where(eq(schema.stays.id, d.stayId)))[0];
-    if (!stay || (stay.guestId !== user.id && stay.partnerGuestId !== user.id)) return { error: "That isn't one of your stays." };
+    if (!stay || !hasGuest(stay, user.id)) return { error: "That isn't one of your stays." };
     stayId = stay.id;
   }
   if (d.kind === "reserve" && !forDate) return { error: "Choose a date to reserve the game for." };
   if (d.kind === "suggest") forDate = null;
   if (!(await allowCreate(user.id, "game_request"))) return { error: RATE_LIMIT_MESSAGE };
   const [row] = await db.insert(schema.gameRequests).values({ gameId: game.id, expansionIds: target.expansionIds, requestedById: user.id, kind: d.kind, stayId, forDate, note: d.note, status: "pending" }).returning({ id: schema.gameRequests.id });
-  await notifyAdmins({ kind: "game", category: "requests", title: `${user.name.split(/\s+/)[0]} ${d.kind === "reserve" ? "wants to reserve" : "suggests"} ${game.name}`, href: "/requests", dedupeKey: `request:game:${row.id}` });
+  await notifyAdmins({ kind: "game", category: "requests", title: `${user.name.split(/\s+/)[0]} ${d.kind === "reserve" ? "wants to reserve" : "suggests"} ${game.name}`, href: `/requests?id=game-${row.id}`, dedupeKey: `request:game:${row.id}` });
   refresh();
   return { ok: true, message: d.kind === "reserve" ? "Reservation requested." : "Suggestion sent." };
 }
@@ -432,6 +445,7 @@ export async function markAllNotificationsRead() {
 /* ---------------- polls ---------------- */
 
 import { canViewPoll, canVote } from "@/lib/polls";
+import { hasGuest } from "@/lib/stay-guests";
 
 async function pollContext(user: { id: number; role: "admin" | "visitor" }, pollId: number) {
   const db = await getDb();
@@ -495,7 +509,7 @@ export async function proposePoll(_prev: ActionState, fd: FormData): Promise<Act
   const db = await getDb();
   const [poll] = await db.insert(schema.polls).values({ title: d.title, description: d.description?.slice(0, 1000) ?? null, kind: d.kind, eventKind: d.eventKind, createdById: user.id, audience: "everyone_signed_in", status: "proposed" }).returning();
   await db.insert(schema.pollOptions).values(opts.map((o, i) => ({ pollId: poll.id, ...o, sortOrder: i })));
-  await notifyAdmins({ kind: "poll", category: "requests", title: `${user.name.split(/\s+/)[0]} suggested a poll: ${d.title}`, href: "/requests", dedupeKey: `request:poll:${poll.id}` });
+  await notifyAdmins({ kind: "poll", category: "requests", title: `${user.name.split(/\s+/)[0]} suggested a poll: ${d.title}`, href: `/requests?id=poll-${poll.id}`, dedupeKey: `request:poll:${poll.id}` });
   refresh();
   return { ok: true, message: "Sent! The hosts will open it for voting." };
 }

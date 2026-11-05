@@ -15,6 +15,7 @@ import {
 import { notifyAdmins } from "./notify";
 import { expandEvents } from "./occurrences";
 import { shiftDayKey, dayKey } from "./time";
+import { attachGuests, guestNamesOf, joinNames } from "./stay-guests";
 
 const DAY = 86400_000;
 export const WINDOW_BACK_DAYS = 30;
@@ -67,7 +68,7 @@ export async function buildDesired(now: Date, includeChores: boolean): Promise<M
   const from = new Date(now.getTime() - WINDOW_BACK_DAYS * DAY);
   const to = new Date(now.getTime() + WINDOW_FWD_DAYS * DAY);
   const [stays, users, rooms, events, overrides, blocks, choreRows, comps] = await Promise.all([
-    db.select().from(schema.stays).where(eq(schema.stays.status, "approved")),
+    db.select().from(schema.stays).where(eq(schema.stays.status, "approved")).then((r) => attachGuests(r)),
     db.select().from(schema.users),
     db.select().from(schema.rooms).where(ne(schema.rooms.kind, "space")).then((r) => r as import("@/lib/data").Room[]),
     db.select().from(schema.events).where(eq(schema.events.status, "confirmed")),
@@ -123,10 +124,8 @@ export async function buildDesired(now: Date, includeChores: boolean): Promise<M
   return out;
 }
 
-const first = (n: string | undefined) => (n ?? "Guest").trim().split(/\s+/)[0] || "Guest";
-function firstNames(s: { guestId: number; partnerGuestId: number | null }, userById: Map<number, { name: string }>): string {
-  const g = first(userById.get(s.guestId)?.name);
-  return s.partnerGuestId ? `${g} & ${first(userById.get(s.partnerGuestId)?.name)}` : g;
+function firstNames(s: Parameters<typeof guestNamesOf>[0], userById: Map<number, { name: string }>): string {
+  return joinNames(guestNamesOf(s, userById, { firstOnly: true })) || "Guest";
 }
 
 const footerPath = (i: DesiredItem) => (i.type === "stay" ? `/stays/${i.id}` : i.type === "event" ? `/events/${i.id}` : "");

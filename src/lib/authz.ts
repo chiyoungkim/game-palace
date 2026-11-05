@@ -1,5 +1,5 @@
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
@@ -87,7 +87,12 @@ export async function requireUser(): Promise<SessionUser> {
 export async function requireAdminPage(): Promise<SessionUser> {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  if (user.role !== "admin") redirect("/welcome");
+  if (user.role !== "admin") {
+    // old links to the shared /notifications URL keep working for guests
+    let path = "";
+    try { path = (await headers()).get("x-gp-path") ?? ""; } catch { /* no request context */ }
+    redirect(path === "/notifications" ? "/welcome/notifications" : "/welcome");
+  }
   return user;
 }
 

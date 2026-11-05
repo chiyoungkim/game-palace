@@ -3,6 +3,7 @@ import { getDb, schema } from "@/db";
 import { guestConflict, nextDue, type Due, type DueState } from "./chores";
 import { ensureSettings } from "./data";
 import { choreTotal, cleaningPoints, donePoints, itemValue, modeOf } from "./gpp";
+import { attachGuests, guestNamesOf, joinNames } from "./stay-guests";
 import { dayKey, shiftDayKey } from "./time";
 
 export type ChoreRow = typeof schema.chores.$inferSelect;
@@ -57,7 +58,7 @@ export async function loadChores(now: Date = new Date()) {
   const [chores, completions, stays, tasks, rooms, users, progress, doneTasks, itemLedger] = await Promise.all([
     db.select().from(schema.chores).orderBy(asc(schema.chores.title)),
     db.select().from(schema.choreCompletions).orderBy(desc(schema.choreCompletions.doneAt)),
-    db.select().from(schema.stays).where(eq(schema.stays.status, "approved")),
+    db.select().from(schema.stays).where(eq(schema.stays.status, "approved")).then((r) => attachGuests(r)),
     db.select().from(schema.cleaningTasks).where(eq(schema.cleaningTasks.status, "todo")).orderBy(asc(schema.cleaningTasks.dueAt)),
     db.select().from(schema.rooms),
     db.select().from(schema.users).orderBy(asc(schema.users.name)),
@@ -66,7 +67,7 @@ export async function loadChores(now: Date = new Date()) {
     db.select().from(schema.gppLedger).where(eq(schema.gppLedger.sourceType, "checklist_item")),
   ]);
   const userName = new Map(users.map((u) => [u.id, u.name]));
-  const guestOfStay = new Map(stays.map((st) => [st.id, userName.get(st.guestId) ?? null]));
+  const guestOfStay = new Map(stays.map((st) => [st.id, joinNames(guestNamesOf(st, new Map(users.map((u) => [u.id, u])), { firstOnly: true })) || null]));
   // Only guests staying in the house matter for "avoid when guests"; external rooms are elsewhere.
   const externalRoomIds = new Set(rooms.filter((r) => r.kind === "external").map((r) => r.id));
   const houseStays = stays.filter((s) => s.roomId == null || !externalRoomIds.has(s.roomId));

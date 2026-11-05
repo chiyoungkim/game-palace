@@ -1,4 +1,5 @@
 import { DETAILS_GRACE_MS } from "./room-access";
+import { firstNamesFromMap, hasGuest, type StayGuestRow } from "./stay-guests";
 
 /** Pure, privacy-critical builders for the guest portal. Everything a visitor sees about OTHER people goes through here. */
 
@@ -8,6 +9,7 @@ export interface PStay {
   id: number;
   guestId: number;
   partnerGuestId: number | null;
+  guests?: StayGuestRow[];
   status: string;
   visibility: string;
   arriveAt: Date;
@@ -49,12 +51,12 @@ export function publicStaysBetween(viewerId: number, stays: PStay[], names: Map<
     .map((s) => {
       const pl = placeLabel(s.roomId, rooms);
       return {
-        names: [first(names.get(s.guestId)), s.partnerGuestId ? first(names.get(s.partnerGuestId)) : null].filter(Boolean).join(" & "),
+        names: firstNamesFromMap(s, names),
         arriveAt: s.arriveAt,
         departAt: s.departAt,
         place: pl.label,
         external: pl.external,
-        mine: s.guestId === viewerId || s.partnerGuestId === viewerId,
+        mine: hasGuest(s, viewerId),
       };
     });
 }

@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { emailConfigured, renderEmail, sendEmail } from "./email";
+import { guestUserIds } from "./stay-guests";
 
 export type NotifyCategory = "requests" | "comments" | "decisions" | "reminders" | "digest" | "alerts" | "polls" | "members";
 export const CATEGORY_LABEL: Record<NotifyCategory, string> = {
@@ -62,9 +63,9 @@ export async function notifyAdmins(n: Notice, opts: { exceptUserId?: number } = 
   return sent;
 }
 
-/** The guest and their partner on a stay. */
-export async function notifyStayGuests(stay: { guestId: number; partnerGuestId: number | null }, n: Notice, opts: { exceptUserId?: number } = {}): Promise<void> {
-  for (const id of [stay.guestId, stay.partnerGuestId]) {
-    if (id && id !== opts.exceptUserId) await notifyUser(id, n);
+/** Everyone on a stay who has an account (primary guest and all other members). */
+export async function notifyStayGuests(stay: Parameters<typeof guestUserIds>[0], n: Notice, opts: { exceptUserId?: number } = {}): Promise<void> {
+  for (const id of guestUserIds(stay)) {
+    if (id !== opts.exceptUserId) await notifyUser(id, { ...n, dedupeKey: n.dedupeKey ?? null });
   }
 }

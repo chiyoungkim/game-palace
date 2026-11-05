@@ -13,6 +13,7 @@ import { copyChecklist, normalizeChecklist, newItemId, withRoomItems } from "@/l
 import { guessSpaceType, mergeChecklist, parseChoreText, planImport, type ImportWarning, type ParseOptions, type PlanOptions, type ProposedChore } from "@/lib/chore-import";
 import { dayKey, parseLocalInput, shiftDayKey } from "@/lib/time";
 import { donePoints, tickPoints } from "@/lib/gpp";
+import { atomically } from "@/lib/db-atomic";
 import { TICK_AS_COOKIE, earn, isOptedIn, moveCredit, resolveCredit, reverseSource } from "@/lib/gpp-data";
 import { cookies } from "next/headers";
 
@@ -369,20 +370,6 @@ export async function previewChoreImport(text: string, rawOpts: unknown): Promis
 
 const edit = z.object({ title: z.string().trim().min(1).max(160).optional(), skip: z.boolean().optional(), avoidWhenGuests: z.boolean().optional(), assigneeUserId: z.number().int().positive().nullable().optional(), dup: z.enum(["skip", "merge"]).optional() });
 const commitInput = z.object({ opts: importOpts, edits: z.record(z.string(), edit).default({}), defaultAssigneeId: z.number().int().positive().nullable().default(null), avoidWhenGuests: z.boolean().default(false) });
-
-/** Run `build` as one atomic unit: a batch on Neon (HTTP), a transaction on PGlite. */
-async function atomically(db: Awaited<ReturnType<typeof getDb>>, build: (d: any) => any[]) { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const anyDb = db as any; // eslint-disable-line @typescript-eslint/no-explicit-any
-  const stmts = (d: unknown) => build(d);
-  if (typeof anyDb.batch === "function") {
-    const list = stmts(db);
-    if (list.length) await anyDb.batch(list);
-  } else {
-    await anyDb.transaction(async (tx: unknown) => {
-      for (const q of stmts(tx)) await q;
-    });
-  }
-}
 
 /** Create what the preview showed, minus un-ticked rows. One atomic write; re-importing the same text creates nothing new. */
 export async function commitChoreImport(text: string, rawInput: unknown): Promise<ActionState> {

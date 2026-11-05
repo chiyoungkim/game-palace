@@ -1,5 +1,6 @@
 import { getDb, schema } from "@/db";
 import { loadHouse, stayPlace } from "./data";
+import { guestNamesOf } from "./stay-guests";
 import { expandEvents } from "./occurrences";
 import type { PalaceInput } from "./palace";
 
@@ -33,7 +34,7 @@ export async function loadPalaceInput(range: { from: Date; to: Date }): Promise<
         arriveAt: s.arriveAt,
         departAt: s.departAt,
         guestName: house.userById.get(s.guestId)?.name ?? "Someone",
-        partnerName: s.partnerGuestId ? house.userById.get(s.partnerGuestId)?.name : null,
+        guestNames: guestNamesOf(s, house.userById),
         location: s.roomId ? where.label : null,
         place: where.place,
         };

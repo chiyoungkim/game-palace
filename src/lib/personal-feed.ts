@@ -2,6 +2,7 @@ import type { House, User } from "./data";
 import { eventOccurrenceUid, type IcsEvent } from "./ics";
 import { publicOccurrences } from "./portal-data";
 import type { RsvpRow } from "./portal";
+import { hasGuest } from "./stay-guests";
 
 /**
  * A user's personal calendar: their own approved stays, events they RSVP'd yes/maybe to, and (optionally) all public
@@ -10,7 +11,7 @@ import type { RsvpRow } from "./portal";
 export function buildPersonalFeed(user: Pick<User, "id" | "calendarIncludePublicEvents">, house: House, rsvps: RsvpRow[], now: Date): IcsEvent[] {
   const items: IcsEvent[] = [];
   for (const s of house.stays) {
-    if (s.status !== "approved" || (s.guestId !== user.id && s.partnerGuestId !== user.id)) continue;
+    if (s.status !== "approved" || !hasGuest(s, user.id)) continue;
     const room = s.roomId ? house.roomById.get(s.roomId) : undefined;
     const place = room ? (room.kind === "external" ? room.locationLabel?.trim() || room.name : "The Palace") : "The Palace";
     items.push({ uid: `guest-stay-${s.id}`, summary: `Stay: ${place}`, start: s.arriveAt, end: s.departAt, location: place, stamp: s.updatedAt });

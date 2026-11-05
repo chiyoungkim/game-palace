@@ -10,6 +10,7 @@ import { countdownDays, googleCalendarLink, othersAround, publicStaysBetween, re
 import { buildMyStays, type MyStay } from "./visitor";
 import { canAccessThread } from "./threads";
 import { dayKey } from "./time";
+import { attachGuests, guestRowsOf, guestUserIds, hasGuest, joinNames } from "./stay-guests";
 
 type Viewer = Pick<SessionUser, "id" | "role" | "name">;
 
@@ -86,7 +87,7 @@ export interface StayCard extends MyStay {
 async function myStayCards(viewer: Viewer, house: House, now: Date): Promise<StayCard[]> {
   const db = await getDb();
   const [viewers, changes] = await Promise.all([db.select().from(schema.roomDetailViewers), db.select().from(schema.stayChangeRequests).where(eq(schema.stayChangeRequests.status, "pending"))]);
-  const mine = house.stays.filter((s) => s.guestId === viewer.id || s.partnerGuestId === viewer.id);
+  const mine = house.stays.filter((s) => hasGuest(s, viewer.id));
   const detailed = buildMyStays({ id: viewer.id, role: viewer.role }, house.stays, house.rooms, viewers, now);
   const detailById = new Map(detailed.map((d) => [d.id, d]));
   const cards: StayCard[] = [];
@@ -98,7 +99,8 @@ async function myStayCards(viewer: Viewer, house: House, now: Date): Promise<Sta
     const external = room?.kind === "external";
     const place = room ? (external ? room.locationLabel?.trim() || room.name : room.name) : s.staysElsewhere && s.elsewhereLabel ? `${s.elsewhereLabel} (requested)` : "Room to be confirmed";
     const ch = changes.find((c) => c.stayId === s.id);
-    const otherId = s.guestId === viewer.id ? s.partnerGuestId : s.guestId;
+    // everyone else on the stay (first names; name-only guests included)
+    const others = guestRowsOf(s).filter((g) => g.userId !== viewer.id).map((g) => (g.userId != null ? (house.userById.get(g.userId)?.name ?? "Someone") : (g.guestName ?? "Guest")).split(/\s+/)[0]);
     cards.push({
       id: s.id,
       status: s.status as "approved" | "requested",
@@ -108,7 +110,7 @@ async function myStayCards(viewer: Viewer, house: House, now: Date): Promise<Sta
       external: base?.external ?? external,
       details: base?.details ?? null,
       bucket: b,
-      withPartner: otherId ? (house.userById.get(otherId)?.name.split(/\s+/)[0] ?? null) : null,
+      withPartner: others.length ? joinNames(others) : null,
       dog: s.bringingDog,
       visibility: s.visibility,
       cancelled: s.status === "cancelled",
@@ -141,7 +143,7 @@ export async function loadGuide(viewer: Viewer, now: Date): Promise<GuideItem[]>
   const db = await getDb();
   const [sections, stays, rooms] = await Promise.all([
     db.select().from(schema.houseGuideSections).orderBy(asc(schema.houseGuideSections.sortOrder), asc(schema.houseGuideSections.id)),
-    db.select().from(schema.stays),
+    db.select().from(schema.stays).then((r) => attachGuests(r)),
     db.select().from(schema.rooms).where(ne(schema.rooms.kind, "space")).then((r) => r as import("@/lib/data").Room[]),
   ]);
   const houseIds = new Set(rooms.filter((r) => r.kind === "house").map((r) => r.id));
@@ -175,7 +177,9 @@ export async function loadThread(viewer: Viewer, type: "stay" | "change" | "game
 export interface StayDetail {
   tz: string;
   stay: StayCard;
-  raw: { arriveAt: Date; departAt: Date; bringingDog: boolean; dogCount: number; pickupNeeded: boolean; pickupDetails: string | null; earlyCheckin: boolean; lateCheckout: boolean; dietaryNotes: string | null; plusOneNotes: string | null; guestNotes: string | null; staysElsewhere: boolean; elsewhereLabel: string | null; elsewhereAddress: string | null; preferredRoomId: number | null; eventId: number | null; eventOccurrenceStart: Date | null; withPartner: boolean };
+  /** the person who made the request (the main guest) may edit or withdraw it; other guests on the stay can only view it */
+  isRequester: boolean;
+  raw: { arriveAt: Date; departAt: Date; bringingDog: boolean; dogCount: number; pickupNeeded: boolean; pickupDetails: string | null; earlyCheckin: boolean; lateCheckout: boolean; dietaryNotes: string | null; plusOneNotes: string | null; guestNotes: string | null; staysElsewhere: boolean; elsewhereLabel: string | null; elsewhereAddress: string | null; preferredRoomId: number | null; eventId: number | null; eventOccurrenceStart: Date | null; withPartner: boolean; extraUserIds: number[]; extraNames: string[] };
   around: Around[];
   events: GuestEvent[];
   games: { id: number; game: string; kind: string; forDate: string | null; status: string }[];
@@ -192,7 +196,7 @@ export interface StayDetail {
 export async function loadStayDetail(viewer: Viewer, stayId: number, now: Date): Promise<StayDetail | null> {
   const house = await loadHouse();
   const s = house.stays.find((x) => x.id === stayId);
-  if (!s || (s.guestId !== viewer.id && s.partnerGuestId !== viewer.id)) return null;
+  if (!s || !hasGuest(s, viewer.id)) return null;
   const cards = await myStayCards(viewer, house, now);
   const card = cards.find((c) => c.id === stayId);
   if (!card) return null;
@@ -203,7 +207,7 @@ export async function loadStayDetail(viewer: Viewer, stayId: number, now: Date):
   const occs = s.status === "approved" || s.status === "requested" ? publicOccurrences(house, s.arriveAt, s.departAt) : [];
   const events = toGuestEvents(viewer, occs, await loadRsvps(), house);
   const gameRows = await db.select({ id: schema.gameRequests.id, game: schema.games.name, kind: schema.gameRequests.kind, forDate: schema.gameRequests.forDate, status: schema.gameRequests.status, stayId: schema.gameRequests.stayId, by: schema.gameRequests.requestedById }).from(schema.gameRequests).innerJoin(schema.games, eq(schema.games.id, schema.gameRequests.gameId));
-  const games = gameRows.filter((g) => g.stayId === stayId && (g.by === viewer.id || s.guestId === viewer.id || s.partnerGuestId === viewer.id) && g.status !== "cancelled");
+  const games = gameRows.filter((g) => g.stayId === stayId && (g.by === viewer.id || hasGuest(s, viewer.id)) && g.status !== "cancelled");
   const guide = await loadGuide(viewer, now);
   const thread = (await loadThread(viewer, "stay", stayId)) ?? [];
   const change = (await db.select().from(schema.stayChangeRequests).where(eq(schema.stayChangeRequests.stayId, stayId)).orderBy(desc(schema.stayChangeRequests.id)))[0];
@@ -211,10 +215,13 @@ export async function loadStayDetail(viewer: Viewer, stayId: number, now: Date):
   return {
     tz: house.settings.timezone,
     stay: card,
+    isRequester: s.guestId === viewer.id,
     raw: {
       arriveAt: s.arriveAt, departAt: s.departAt, bringingDog: s.bringingDog, dogCount: s.dogCount, pickupNeeded: s.pickupNeeded, pickupDetails: s.pickupDetails, earlyCheckin: s.earlyCheckin, lateCheckout: s.lateCheckout,
       dietaryNotes: s.dietaryNotes, plusOneNotes: s.plusOneNotes, guestNotes: s.guestNotes, staysElsewhere: s.staysElsewhere, elsewhereLabel: s.elsewhereLabel, elsewhereAddress: s.elsewhereAddress, preferredRoomId: s.preferredRoomId,
-      eventId: s.eventId, eventOccurrenceStart: s.eventOccurrenceStart, withPartner: !!s.partnerGuestId,
+      eventId: s.eventId, eventOccurrenceStart: s.eventOccurrenceStart, withPartner: hasGuest(s, house.userById.get(viewer.id)?.partnerUserId),
+      extraUserIds: guestUserIds(s).filter((id) => id !== viewer.id && id !== house.userById.get(viewer.id)?.partnerUserId),
+      extraNames: guestRowsOf(s).filter((g) => g.userId == null).map((g) => g.guestName ?? ""),
     },
     around,
     events,
@@ -263,9 +270,18 @@ export interface RequestFormData {
   canChooseRoom: boolean;
   maxNights: number;
   partner: string | null;
+  partnerId: number | null;
+  /** members with an account who can be added to a request: first name + last initial only (no emails) */
+  members: { id: number; name: string }[];
   defaults: { dietaryNotes: string | null; preferredRoomId: number | null; hasDog: boolean };
   events: { value: string; label: string; startAt: Date }[];
 }
+/** "Alex Kim" -> "Alex K." (what other visitors may see of a member's name). */
+export function shortName(full: string): string {
+  const parts = full.trim().split(/\s+/);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0];
+}
+
 export async function loadRequestForm(viewer: Viewer, now: Date): Promise<RequestFormData> {
   const house = await loadHouse();
   const me = house.userById.get(viewer.id);
@@ -277,6 +293,8 @@ export async function loadRequestForm(viewer: Viewer, now: Date): Promise<Reques
     canChooseRoom: house.settings.guestsCanChooseRoom,
     maxNights: house.settings.maxRequestNights,
     partner: me?.partnerUserId ? (house.userById.get(me.partnerUserId)?.name.split(/\s+/)[0] ?? null) : null,
+    partnerId: me?.partnerUserId ?? null,
+    members: house.users.filter((u) => !u.disabled && !!u.email && u.id !== viewer.id).map((u) => ({ id: u.id, name: shortName(u.name) })).sort((a, b) => a.name.localeCompare(b.name)),
     defaults: { dietaryNotes: me?.dietaryNotes ?? null, preferredRoomId: me?.preferredRoomId ?? null, hasDog: !!me?.hasDog },
     events: occs.map((o) => ({ value: `${o.eventId}@${o.originalStart.toISOString()}`, label: o.title, startAt: o.startAt })),
   };

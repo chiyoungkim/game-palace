@@ -137,6 +137,8 @@ export interface GuestStay extends MealStay {
   partnerName: string | null;
   guestFavorites: GenFavoriteGuest["favorites"];
   partnerFavorites: GenFavoriteGuest["favorites"];
+  /** every other member on the stay (replaces partnerName/partnerFavorites when present) */
+  others?: GenFavoriteGuest[];
   /** whether this stay is at an external ("nearby") place */
   external: boolean;
 }
@@ -156,7 +158,8 @@ export function favoriteTargets(
   for (const day of weekDays(weekStart)) {
     for (const s of staysPresent(day, tz, stays, { includeExternal: opts.includeNearby })) {
       add(s.guestName, s.guestFavorites);
-      if (s.partnerName) add(s.partnerName, s.partnerFavorites);
+      if (s.others) for (const o of s.others) add(o.name, o.favorites);
+      else if (s.partnerName) add(s.partnerName, s.partnerFavorites);
     }
   }
   for (const g of opts.rsvpGuests ?? []) add(g.name, g.favorites);

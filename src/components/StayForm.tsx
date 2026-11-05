@@ -1,9 +1,12 @@
 import { saveStay } from "@/app/actions/stays";
 import { ActionForm, Submit } from "@/components/client";
 import { Check, Field, Hidden } from "@/components/ui";
-import type { House, Stay } from "@/lib/data";
+import { RoomSelect } from "@/components/RoomSelect";
+import { GuestPicker } from "@/components/GuestPicker";
+import { guestRowsOf, guestUserIds } from "@/lib/stay-guests";
+import { partySizeOf, type House, type Stay } from "@/lib/data";
 import { expandEvents } from "@/lib/occurrences";
-import { fmtDay } from "@/lib/format";
+import { fmtDay, fmtRangeShort } from "@/lib/format";
 import { toInputValue } from "@/lib/time";
 
 export function StayForm({ house, stay, defaults }: { house: House; stay?: Stay; defaults?: { guestId?: number } }) {
@@ -23,44 +26,28 @@ export function StayForm({ house, stay, defaults }: { house: House; stay?: Stay;
     <ActionForm action={saveStay} className="card space-y-5 p-4 sm:p-6">
       {stay && <Hidden name="id" value={stay.id} />}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Guest">
-          <select name="guestId" className="input" defaultValue={stay?.guestId ?? defaults?.guestId ?? ""} required>
-            <option value="" disabled>Choose a guest…</option>
-            {guests.map((g) => (
-              <option key={g.id} value={g.id}>{g.name}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Partner (couples only)" hint="Adds a second person to the party.">
-          <select name="partnerGuestId" className="input" defaultValue={stay?.partnerGuestId ?? ""}>
-            <option value="">No partner</option>
-            {guests.map((g) => (
-              <option key={g.id} value={g.id}>{g.name}</option>
-            ))}
-          </select>
-        </Field>
+        <GuestPicker
+          members={guests.map((g) => ({ id: g.id, name: g.name }))}
+          initialUserIds={stay ? guestUserIds(stay) : defaults?.guestId ? [defaults.guestId] : []}
+          initialNames={stay ? guestRowsOf(stay).filter((g) => g.userId == null).map((g) => g.guestName ?? "") : []}
+          primaryId={stay?.guestId ?? defaults?.guestId ?? null}
+          label="Guests"
+          hint="Any number of people can share a room: a room's size is only a suggestion. Choose who is the main guest (the contact)."
+        />
         <Field label="Arrive">
           <input type="datetime-local" name="arriveAt" className="input" required defaultValue={stay ? toInputValue(stay.arriveAt, tz) : ""} />
         </Field>
         <Field label="Depart">
           <input type="datetime-local" name="departAt" className="input" required defaultValue={stay ? toInputValue(stay.departAt, tz) : ""} />
         </Field>
-        <Field label="Room">
-          <select name="roomId" className="input" defaultValue={stay?.roomId ?? ""}>
-            <option value="">Unassigned</option>
-            <optgroup label="In the house">
-              {rooms.filter((r) => r.kind === "house").map((r) => (
-                <option key={r.id} value={r.id}>{r.name} (sleeps {r.sleeps}{r.dogFriendly ? ", dog-friendly" : ""})</option>
-              ))}
-            </optgroup>
-            {rooms.some((r) => r.kind === "external") && (
-              <optgroup label="Elsewhere">
-                {rooms.filter((r) => r.kind === "external").map((r) => (
-                  <option key={r.id} value={r.id}>📍 {r.name} ({r.locationLabel ?? "external"}{r.sleeps != null ? `, sleeps ${r.sleeps}` : ""})</option>
-                ))}
-              </optgroup>
-            )}
-          </select>
+        <Field label="Room" hint="A room's size is only a suggestion: friends can share any room.">
+          <RoomSelect
+            defaultValue={stay?.roomId ?? null}
+            rooms={rooms.map((r) => ({ id: r.id, name: r.name, sleeps: r.sleeps, external: r.kind === "external", dogFriendly: r.dogFriendly, label: r.locationLabel }))}
+            occupancy={house.stays
+              .filter((s) => s.status === "approved" && s.roomId != null && s.id !== stay?.id && s.departAt.getTime() > now.getTime())
+              .map((s) => ({ roomId: s.roomId as number, from: toInputValue(s.arriveAt, tz), to: toInputValue(s.departAt, tz), people: partySizeOf(s), range: fmtRangeShort(s.arriveAt, s.departAt, tz) }))}
+          />
         </Field>
         <Field label="Visibility" hint="Private stays never appear on the shared Palace calendar.">
           <select name="visibility" className="input" defaultValue={stay?.visibility ?? "public"}>

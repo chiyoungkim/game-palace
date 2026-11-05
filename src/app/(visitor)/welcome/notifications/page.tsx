@@ -5,6 +5,7 @@ import { requireUserPage } from "@/lib/authz";
 import { ensureSettings } from "@/lib/data";
 import { fmtShort } from "@/lib/format";
 import { loadNotifications } from "@/lib/portal-data";
+import { guestHref } from "@/lib/notif-view";
 
 export const metadata = { title: "Notifications · Game Palace" };
 
@@ -31,7 +32,7 @@ export default async function Notifications() {
                 <p className="font-medium text-walnut">{!n.readAt && <span aria-label="unread" className="mr-1.5 inline-block size-2 rounded-full bg-brand align-middle" />}{n.title}</p>
                 {n.body && <p className="mt-0.5 line-clamp-3 text-sm text-muted">{n.body}</p>}
                 <p className="mt-0.5 text-xs text-muted">{fmtShort(n.createdAt, tz)}</p>
-                {n.href && <Link className="link text-sm" href={n.href}>Open</Link>}
+                {n.href && <Link className="link text-sm" href={guestHref(n.href) ?? n.href}>Open</Link>}
               </div>
               {!n.readAt && (
                 <form action={markNotificationRead}><input type="hidden" name="id" value={n.id} /><button className="btn btn-sm">Read</button></form>

@@ -539,7 +539,48 @@ describe("open sign-up migration (0015) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0015 are additive", () => {
+describe("multi-guest stays migration (0016) on a populated database", () => {
+  it("keeps every stay; backfills the primary guest and the partner; the new table enforces one row per member", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(16) }); // production as of 0015
+    await client.exec(`
+      insert into settings (ics_token) values ('tok');
+      insert into users (name, email, role) values ('Ada', 'ada@example.com', 'admin'), ('Vic', 'vic@example.com', 'visitor'), ('Pia', 'pia@example.com', 'visitor');
+      insert into rooms (name, sleeps) values ('Den', 2);
+      insert into stays (guest_id, partner_guest_id, room_id, arrive_at, depart_at, status, guest_notes) values
+        (2, 3, 1, now(), now() + interval '2 days', 'approved', 'couple'),
+        (2, null, 1, now() + interval '5 days', now() + interval '6 days', 'requested', 'solo'),
+        (3, 3, null, now() + interval '9 days', now() + interval '10 days', 'cancelled', 'self-partner');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(17) });
+    const stays = (await client.query<{ id: number; guest_notes: string; status: string }>("select id, guest_notes, status from stays order by id")).rows;
+    expect(stays.map((x) => [x.guest_notes, x.status])).toEqual([["couple", "approved"], ["solo", "requested"], ["self-partner", "cancelled"]]);
+    const g = (await client.query<{ stay_id: number; user_id: number; is_primary: boolean; sort_order: number }>("select stay_id, user_id, is_primary, sort_order from stay_guests order by stay_id, sort_order")).rows;
+    expect(g.map((x) => [x.stay_id, x.user_id, x.is_primary, x.sort_order])).toEqual([[1, 2, true, 0], [1, 3, false, 1], [2, 2, true, 0], [3, 3, true, 0]]);
+    // a member can only be on a stay once, any number of different people can be on it, and name-only guests need no account
+    await expect(client.exec("insert into stay_guests (stay_id, user_id) values (1, 2)")).rejects.toThrow();
+    await client.exec("insert into stay_guests (stay_id, user_id, sort_order) values (1, 1, 2); insert into stay_guests (stay_id, guest_name, sort_order) values (1, 'Pat', 3), (1, 'Quinn', 4)");
+    expect((await client.query("select * from stay_guests where stay_id = 1")).rows).toHaveLength(5);
+    // deleting a stay removes its guest rows; the stays columns are untouched
+    await client.exec("delete from stays where id = 2");
+    expect((await client.query("select * from stay_guests where stay_id = 2")).rows).toHaveLength(0);
+    expect((await client.query<{ partner_guest_id: number | null }>("select partner_guest_id from stays where id = 1")).rows[0].partner_guest_id).toBe(3);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0016 are additive", () => {
+  it("0016 only creates a table, an index and constraints, and backfills it with INSERT ... SELECT", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0016_multi_guest_stays.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts.every((x) => /^(CREATE TABLE "stay_guests"|ALTER TABLE "stay_guests" ADD CONSTRAINT|CREATE INDEX "stay_guests_user_idx"|INSERT INTO "stay_guests" )/.test(x))).toBe(true);
+    expect(stmts.filter((x) => x.startsWith("INSERT"))).toHaveLength(2);
+  });
   it("0015 only adds three nullable-or-defaulted columns", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0015_open_signup.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -564,7 +605,7 @@ describe("migrations 0002-0015 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { guestLabel, loadHouse, type Stay } from "@/lib/data";
 import { dayKey, dayStarts, fmt, positionInDays, shiftDayKey } from "@/lib/time";
 import { fmtShort } from "@/lib/format";
+import { compactNames, guestNamesOf, partyOf } from "@/lib/stay-guests";
 import { PageHeader } from "@/components/ui";
 import { expandEvents, occHref } from "@/lib/occurrences";
 import { FitDays } from "@/components/FitDays";
@@ -73,7 +74,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           s.status === "approved"
             ? "bg-walnut-2 text-white shadow-sm"
             : "border-2 border-dashed border-amber bg-amber/15 text-[#7a5200]",
-        text: `${lock}${guestLabel(s, house.userById)}${dog}`,
+        text: `${lock}${partyOf(s) > 1 ? compactNames(guestNamesOf(s, house.userById, { firstOnly: true })) : guestLabel(s, house.userById)}${dog}`,
       },
     };
   };
@@ -189,7 +190,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                 <div className="tl-track relative" style={{ width, minHeight: Math.max(44, l.lanes * LANE + 8) }}>
                   {shading}
                   {l.bars.map((b) => (
-                    <Link key={b.key} href={b.node.href!} title={b.node.title} className={`tl-bar ${b.node.className}`} style={{ left: b.left + 1, width: b.width, top: 5 + b.lane * LANE }}>
+                    <Link key={b.key} href={b.node.href!} title={b.node.title} data-lane={b.lane} className={`tl-bar ${b.node.className}`} style={{ left: b.left + 1, width: b.width, top: 5 + b.lane * LANE }}>
                       {b.node.text}
                     </Link>
                   ))}

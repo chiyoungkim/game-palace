@@ -126,57 +126,83 @@ export function generateCleaningTasks(
     return items;
   };
 
+  // Several stays can share a room. Overlapping stays in one room form a "cluster": the room turns over (and its sheets are
+  // washed) when the LAST of them leaves, and it only needs a pre-arrival reset before the FIRST arrival of the cluster.
+  const clusterOf = new Map<number, CleaningStay[]>();
+  const byRoom = new Map<number, CleaningStay[]>();
+  for (const st of stays) if (st.roomId != null && !externalRooms.has(st.roomId)) byRoom.set(st.roomId, [...(byRoom.get(st.roomId) ?? []), st]);
+  for (const list of byRoom.values()) {
+    let cur: CleaningStay[] = [];
+    let end = -Infinity;
+    const flush = () => { for (const m of cur) clusterOf.set(m.id, cur); cur = []; };
+    for (const st of list) { // sorted by arrival
+      if (cur.length && st.arriveAt.getTime() >= end) flush();
+      cur.push(st);
+      end = Math.max(end, st.departAt.getTime());
+    }
+    flush();
+  }
+
   for (const stay of stays) {
     if (stay.roomId == null || externalRooms.has(stay.roomId)) continue;
     const name = roomName.get(stay.roomId) ?? `Room ${stay.roomId}`;
     const room = rooms.find((r) => r.id === stay.roomId);
+    const cluster = clusterOf.get(stay.id) ?? [stay];
+    const clusterIds = new Set(cluster.map((c) => c.id));
     const sameRoom = stays.filter((s) => s.roomId === stay.roomId && s.id !== stay.id);
+    const outside = sameRoom.filter((s) => !clusterIds.has(s.id));
+    const last = [...cluster].sort((a, b) => b.departAt.getTime() - a.departAt.getTime() || a.id - b.id)[0];
+    const first = cluster[0]; // sorted by arrival, then id
 
-    // Turnover + laundry at departure
-    const nextArrival = sameRoom
-      .filter((s) => s.arriveAt.getTime() >= stay.departAt.getTime())
-      .sort((a, b) => a.arriveAt.getTime() - b.arriveAt.getTime())[0];
-    const urgent = !!nextArrival && nextArrival.arriveAt.getTime() - stay.departAt.getTime() <= DAY;
-    drafts.push({
-      autoKey: `turnover:stay:${stay.id}`,
-      kind: "turnover",
-      title: `Turnover: ${name}`,
-      roomId: stay.roomId,
-      stayId: stay.id,
-      eventId: null,
-      dueAt: stay.departAt,
-      urgent,
-      checklist: turnoverChecklistFor(room, stay.departAt),
-    });
-    drafts.push({
-      autoKey: `laundry:stay:${stay.id}`,
-      kind: "laundry",
-      title: `Wash sheets from ${name}`,
-      roomId: stay.roomId,
-      stayId: stay.id,
-      eventId: null,
-      dueAt: stay.departAt,
-      urgent,
-      checklist: [],
-    });
-
-    // Pre-arrival reset if the room has sat empty for a while
-    const windowStart = stay.arriveAt.getTime() - settings.emptyRoomResetDays * DAY;
-    const recentlyUsed = sameRoom.some(
-      (s) => s.departAt.getTime() > windowStart && s.departAt.getTime() <= stay.arriveAt.getTime(),
-    );
-    if (!recentlyUsed) {
+    if (last.id === stay.id) {
+      // Turnover + laundry when the room becomes empty
+      const nextArrival = outside
+        .filter((s) => s.arriveAt.getTime() >= stay.departAt.getTime())
+        .sort((a, b) => a.arriveAt.getTime() - b.arriveAt.getTime())[0];
+      const urgent = !!nextArrival && nextArrival.arriveAt.getTime() - stay.departAt.getTime() <= DAY;
       drafts.push({
-        autoKey: `reset:stay:${stay.id}`,
-        kind: "pre_arrival_reset",
-        title: `Pre-arrival reset: ${name}`,
+        autoKey: `turnover:stay:${stay.id}`,
+        kind: "turnover",
+        title: `Turnover: ${name}`,
         roomId: stay.roomId,
         stayId: stay.id,
         eventId: null,
-        dueAt: new Date(stay.arriveAt.getTime() - DAY),
-        urgent: false,
-        checklist: [...defaultReset],
+        dueAt: stay.departAt,
+        urgent,
+        checklist: turnoverChecklistFor(room, stay.departAt),
       });
+      drafts.push({
+        autoKey: `laundry:stay:${stay.id}`,
+        kind: "laundry",
+        title: `Wash sheets from ${name}`,
+        roomId: stay.roomId,
+        stayId: stay.id,
+        eventId: null,
+        dueAt: stay.departAt,
+        urgent,
+        checklist: [],
+      });
+    }
+
+    // Pre-arrival reset if the room has sat empty for a while (before the first arrival of a cluster only)
+    if (first.id === stay.id) {
+      const windowStart = stay.arriveAt.getTime() - settings.emptyRoomResetDays * DAY;
+      const recentlyUsed = outside.some(
+        (s) => s.departAt.getTime() > windowStart && s.departAt.getTime() <= stay.arriveAt.getTime(),
+      );
+      if (!recentlyUsed) {
+        drafts.push({
+          autoKey: `reset:stay:${stay.id}`,
+          kind: "pre_arrival_reset",
+          title: `Pre-arrival reset: ${name}`,
+          roomId: stay.roomId,
+          stayId: stay.id,
+          eventId: null,
+          dueAt: new Date(stay.arriveAt.getTime() - DAY),
+          urgent: false,
+          checklist: [...defaultReset],
+        });
+      }
     }
   }
 

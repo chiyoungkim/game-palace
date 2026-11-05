@@ -110,7 +110,13 @@ async function main() {
       { guestId: sam.id, arriveAt: at(21, "16:00"), departAt: at(23, "12:00"), status: "requested", bringingDog: true, dogCount: 1, source: "host" },
     ])
     .returning();
-  void stayRows;
+  // everyone on each stay (primary first); the partner on the first stay is a second person
+  await db.insert(schema.stayGuests).values(
+    stayRows.flatMap((s) => [
+      { stayId: s.id, userId: s.guestId, isPrimary: true, sortOrder: 0 },
+      ...(s.partnerGuestId ? [{ stayId: s.id, userId: s.partnerGuestId, isPrimary: false, sortOrder: 1 }] : []),
+    ]),
+  );
 
   const eventRows = await db
     .insert(schema.events)

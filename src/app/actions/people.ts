@@ -119,7 +119,8 @@ export async function deletePerson(_prev: ActionState, fd: FormData): Promise<Ac
     .from(schema.stays)
     .where(or(eq(schema.stays.guestId, id), eq(schema.stays.partnerGuestId, id)))
     .limit(1);
-  if (used.length) return { error: "This person has stays on record. Disable them instead of deleting." };
+  const onGuestList = await db.select({ id: schema.stayGuests.id }).from(schema.stayGuests).where(eq(schema.stayGuests.userId, id)).limit(1);
+  if (used.length || onGuestList.length) return { error: "This person has stays on record. Disable them instead of deleting." };
   const reqs = await db.select({ id: schema.gameRequests.id }).from(schema.gameRequests).where(eq(schema.gameRequests.requestedById, id)).limit(1);
   if (reqs.length) return { error: "This person has game requests on record. Disable them instead of deleting." };
   await db.update(schema.users).set({ partnerUserId: null }).where(eq(schema.users.partnerUserId, id));

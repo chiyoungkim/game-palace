@@ -1,4 +1,5 @@
 import { DETAILS_GRACE_MS } from "./room-access";
+import { hasGuest, type StayGuestRow } from "./stay-guests";
 
 export type GuideVisibility = "everyone_signed_in" | "staying_guests" | "admins_only";
 
@@ -10,6 +11,7 @@ export interface GuideStay {
   roomId: number | null;
   guestId: number;
   partnerGuestId: number | null;
+  guests?: StayGuestRow[];
   status: string;
   departAt: Date;
 }
@@ -30,7 +32,7 @@ export function canSeeGuideSection(viewer: GuideViewer | null, section: { visibi
           s.status === "approved" &&
           s.roomId != null &&
           houseRoomIds.has(s.roomId) &&
-          (s.guestId === viewer.id || s.partnerGuestId === viewer.id) &&
+          hasGuest(s, viewer.id) &&
           now.getTime() <= s.departAt.getTime() + DETAILS_GRACE_MS,
       );
     default:

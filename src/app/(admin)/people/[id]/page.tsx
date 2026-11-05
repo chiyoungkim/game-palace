@@ -10,6 +10,7 @@ import { fmtRange, fmtShort } from "@/lib/format";
 import { PrivateNotes } from "@/components/PrivateNotes";
 import { loadFavorites } from "@/lib/favorites-data";
 import { adminEmailsFromEnv, isAdminEmail } from "@/lib/roles";
+import { hasGuest } from "@/lib/stay-guests";
 
 export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {
   const me = await requireAdminPage();
@@ -17,7 +18,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   const house = await loadHouse();
   const person = house.users.find((u) => u.id === Number(id));
   if (!person) notFound();
-  const stays = house.stays.filter((s) => s.guestId === person.id || s.partnerGuestId === person.id).sort((a, b) => b.arriveAt.getTime() - a.arriveAt.getTime());
+  const stays = house.stays.filter((s) => hasGuest(s, person.id)).sort((a, b) => b.arriveAt.getTime() - a.arriveAt.getTime());
   const tz = house.settings.timezone;
   const favorites = (await loadFavorites([person.id])).get(person.id) ?? [];
   const pinned = isAdminEmail(person.email, adminEmailsFromEnv());

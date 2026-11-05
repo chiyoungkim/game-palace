@@ -1,10 +1,11 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import type { SessionUser } from "@/lib/authz";
+import { attachGuests, guestUserIds } from "@/lib/stay-guests";
 
 export const SUBJECTS = ["stay", "change", "game", "event"] as const;
 
-/** Who may read and write a thread: admins, and the guest (plus partner on a stay) it concerns. */
+/** Who may read and write a thread: admins, and the guest (and every other guest on a stay) it concerns. */
 export async function canAccessThread(user: Pick<SessionUser, "id" | "role">, type: (typeof SUBJECTS)[number], subjectId: number): Promise<{ ok: boolean; guestIds: number[]; href: string }> {
   const db = await getDb();
   let guestIds: number[] = [];
@@ -16,9 +17,9 @@ export async function canAccessThread(user: Pick<SessionUser, "id" | "role">, ty
       if (!ch) return { ok: false, guestIds: [], href };
       stayId = ch.stayId;
     }
-    const stay = (await db.select().from(schema.stays).where(eq(schema.stays.id, stayId)))[0];
+    const stay = (await db.select().from(schema.stays).where(eq(schema.stays.id, stayId)).then((r) => attachGuests(r)))[0];
     if (!stay) return { ok: false, guestIds: [], href };
-    guestIds = [stay.guestId, ...(stay.partnerGuestId ? [stay.partnerGuestId] : [])];
+    guestIds = guestUserIds(stay); // every guest with an account is in the thread
     href = `/my-stays/${stay.id}`;
   } else if (type === "game") {
     const g = (await db.select().from(schema.gameRequests).where(eq(schema.gameRequests.id, subjectId)))[0];

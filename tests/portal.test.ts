@@ -137,7 +137,7 @@ describe("guest portal (real DB, real guards)", () => {
     const stay = (await db.select().from(schema.stays).where(eq(schema.stays.id, stayId)))[0];
     expect(stay).toMatchObject({ status: "requested", source: "guest", guestId: ids.Vic, partnerGuestId: ids.Pia, bringingDog: true, dogCount: 1, eventId: ev.id, roomId: null });
     const notes = await db.select().from(schema.notifications).where(eq(schema.notifications.userId, ids.Ada));
-    expect(notes.some((n) => n.kind === "request" && n.href === "/requests")).toBe(true);
+    expect(notes.some((n) => n.kind === "request" && n.href?.startsWith("/requests?id=stay-"))).toBe(true);
     // a forged guestId is ignored: the stay always belongs to the signed-in user
     const forged = await redirectedId(p.requestStay(null, fd({ arriveAt: inDays(30), departAt: inDays(31), guestId: String(ids.Sam) })));
     expect((await db.select().from(schema.stays).where(eq(schema.stays.id, forged)))[0].guestId).toBe(ids.Vic);

@@ -30,9 +30,9 @@ describe("rules: external rooms", () => {
     const w = checkStay(extStay({ id: 2 }), ctx({ room: ext, approvedStays: [extStay({ id: 1 })] }));
     const d = w.find((x) => x.code === "ROOM_DOUBLE_BOOKED");
     expect(d?.severity).toBe("warn");
-    // house rooms still block
+    // house rooms are shareable too now
     const h = checkStay(stay({ id: 2 }), ctx({ approvedStays: [stay({ id: 1 })] }));
-    expect(h.find((x) => x.code === "ROOM_DOUBLE_BOOKED")?.severity).toBe("block");
+    expect(h.find((x) => x.code === "ROOM_DOUBLE_BOOKED")?.severity).toBe("warn");
   });
   it("ROOM_OVER_CAPACITY sums overlapping approved parties when sleeps is set; none when sleeps is null", () => {
     const sleeps2 = { ...ext, sleeps: 2 };

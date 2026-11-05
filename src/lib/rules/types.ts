@@ -24,8 +24,10 @@ export interface StayLike {
   roomId: number | null;
   arriveAt: Date;
   departAt: Date;
-  /** 1 or 2 */
+  /** everyone in the party (any number) */
   partySize: number;
+  /** names shown in "Room shared with …" warnings (first names) */
+  label?: string;
   bringingDog: boolean;
   dogCount: number;
   /** True when anyone in the party has a pet allergy. */
@@ -55,6 +57,8 @@ export interface RuleSettings {
   maxDogs: number;
   turnoverBufferHours: number;
   emptyRoomResetDays: number;
+  /** IANA zone for dates in warning messages (UTC when missing) */
+  timezone?: string;
 }
 
 export interface CheckContext {

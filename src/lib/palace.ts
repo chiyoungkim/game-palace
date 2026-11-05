@@ -12,7 +12,7 @@ export interface PalaceItem {
   href?: string;
   /** stays only: in the house ("At the Palace") or somewhere else ("Nearby") */
   place?: "house" | "external";
-  /** stays only: people in the party (1 or 2) */
+  /** stays only: people in the party */
   people?: number;
 }
 
@@ -27,6 +27,8 @@ export interface PalaceInput {
     departAt: Date;
     guestName: string;
     partnerName?: string | null;
+    /** everyone on the stay (members and name-only guests), primary first; when missing guestName + partnerName are used */
+    guestNames?: string[];
     /** PUBLIC place label only: a house room name or an external room's locationLabel. null = no room yet (\"room TBD\"). Never an address, contact or link. */
     location?: string | null;
     place?: "house" | "external";
@@ -82,8 +84,11 @@ export function buildPalaceItems(input: PalaceInput): Record<string, PalaceItem[
 
   for (const s of input.stays) {
     if (s.status !== "approved" || s.visibility !== "public") continue;
-    const names = s.partnerName ? `${firstName(s.guestName)} & ${firstName(s.partnerName)}` : firstName(s.guestName);
-    const verbHere = s.partnerName ? "are here" : "is here";
+    const all = s.guestNames?.length ? s.guestNames : [s.guestName, ...(s.partnerName ? [s.partnerName] : [])];
+    const many = all.length > 1;
+    const firsts = all.map(firstName);
+    const names = many ? `${firsts.slice(0, -1).join(", ")} & ${firsts[firsts.length - 1]}` : firsts[0];
+    const verbHere = many ? "are here" : "is here";
     const days = daysCovered(s.arriveAt, s.departAt, tz);
     const arriveDay = dayKey(s.arriveAt, tz);
     const departDay = dayKey(s.departAt, tz);
@@ -95,10 +100,10 @@ export function buildPalaceItems(input: PalaceInput): Record<string, PalaceItem[
         detail = "visiting";
         time = `${fmt(s.arriveAt, tz, "h:mm a")} - ${fmt(s.departAt, tz, "h:mm a")}`;
       } else if (day === arriveDay) {
-        detail = s.partnerName ? "arrive" : "arrives";
+        detail = many ? "arrive" : "arrives";
         time = fmt(s.arriveAt, tz, "h:mm a");
       } else if (day === departDay) {
-        detail = s.partnerName ? "leave" : "leaves";
+        detail = many ? "leave" : "leaves";
         time = fmt(s.departAt, tz, "h:mm a");
       }
       push({
@@ -110,7 +115,7 @@ export function buildPalaceItems(input: PalaceInput): Record<string, PalaceItem[
         time,
         href: input.hrefs?.stay?.(s.id),
         place: s.place ?? "house",
-        people: s.partnerName ? 2 : 1,
+        people: all.length,
       });
     }
   }

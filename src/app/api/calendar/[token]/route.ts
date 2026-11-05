@@ -6,6 +6,7 @@ import { shiftDayKey } from "@/lib/time";
 import { dueDaysWithin } from "@/lib/chores";
 import { buildIcs, eventOccurrenceUid, type IcsEvent } from "@/lib/ics";
 import { expandEvents } from "@/lib/occurrences";
+import { attachGuests } from "@/lib/stay-guests";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ token: string 
 
   const db = await getDb();
   const [stays, users, rooms, events, blocks, tasks, overrides, choreRows, choreCompletions] = await Promise.all([
-    db.select().from(schema.stays).where(eq(schema.stays.status, "approved")),
+    db.select().from(schema.stays).where(eq(schema.stays.status, "approved")).then((r) => attachGuests(r)),
     db.select().from(schema.users),
     db.select().from(schema.rooms).where(ne(schema.rooms.kind, "space")).then((r) => r as import("@/lib/data").Room[]),
     db.select().from(schema.events).where(eq(schema.events.status, "confirmed")),

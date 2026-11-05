@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { getDb, schema } from "@/db";
 import type { CheckContext, StayLike } from "@/lib/rules";
+import { attachGuests, guestNamesOf, guestUserIds, joinNames, partyOf, type StayGuestRow } from "./stay-guests";
 
 export type Settings = typeof schema.settings.$inferSelect;
 export type User = typeof schema.users.$inferSelect;
@@ -9,7 +10,8 @@ export type AnyRoom = typeof schema.rooms.$inferSelect;
 /** A bookable room (spaces never reach code that takes a Room). */
 export type Room = Omit<AnyRoom, "kind"> & { kind: "house" | "external" };
 export type Space = Omit<AnyRoom, "kind"> & { kind: "space" };
-export type Stay = typeof schema.stays.$inferSelect;
+/** A stay row plus everyone on it (`guests`, from stay_guests; optional only for hand-built fixtures). */
+export type Stay = typeof schema.stays.$inferSelect & { guests?: StayGuestRow[] };
 export type HostBlock = typeof schema.hostAvailability.$inferSelect;
 export type EventRow = typeof schema.events.$inferSelect;
 export type Task = typeof schema.cleaningTasks.$inferSelect;
@@ -47,7 +49,7 @@ export async function loadHouse() {
     rooms,
     spaces,
     users,
-    stays,
+    stays: await attachGuests(stays),
     availability,
     events,
     overrides,
@@ -67,11 +69,10 @@ export async function isSpaceId(id: number | null | undefined): Promise<boolean>
   return r?.kind === "space";
 }
 
-export const partySizeOf = (s: Pick<Stay, "partnerGuestId">) => (s.partnerGuestId ? 2 : 1);
+/** Everyone on the stay, members and name-only guests. */
+export const partySizeOf = (s: Pick<Stay, "guestId" | "partnerGuestId" | "guests">) => partyOf(s);
 
 export function toStayLike(s: Stay, userById: Map<number, User>, roomById?: Map<number, Room>): StayLike {
-  const guest = userById.get(s.guestId);
-  const partner = s.partnerGuestId ? userById.get(s.partnerGuestId) : undefined;
   return {
     id: s.id,
     roomId: s.roomId,
@@ -80,7 +81,8 @@ export function toStayLike(s: Stay, userById: Map<number, User>, roomById?: Map<
     partySize: partySizeOf(s),
     bringingDog: s.bringingDog,
     dogCount: s.bringingDog ? Math.max(s.dogCount, 1) : 0,
-    petAllergy: !!guest?.petAllergy || !!partner?.petAllergy,
+    petAllergy: guestUserIds(s).some((id) => !!userById.get(id)?.petAllergy),
+    label: joinNames(guestNamesOf(s, userById, { firstOnly: true })),
     external: s.roomId != null && roomById?.get(s.roomId)?.kind === "external",
   };
 }
@@ -95,9 +97,10 @@ export function ruleContext(house: House, stay: Pick<Stay, "roomId">): CheckCont
 }
 
 export function guestLabel(s: Stay, userById: Map<number, User>): string {
-  const g = userById.get(s.guestId)?.name ?? "Unknown";
-  const p = s.partnerGuestId ? userById.get(s.partnerGuestId)?.name : null;
-  return p ? `${g.split(" ")[0]} & ${p.split(" ")[0]}` : g;
+  const names = guestNamesOf(s, userById);
+  if (names.length === 0) return "Unknown";
+  // one person: the full name; a party: first names ("Alex, Sam & Jo")
+  return names.length === 1 ? names[0] : joinNames(guestNamesOf(s, userById, { firstOnly: true }));
 }
 
 export const isLow = (s: Pick<Supply, "quantity" | "lowThreshold">) => s.quantity <= s.lowThreshold;

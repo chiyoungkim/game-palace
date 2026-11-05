@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { AdminBell, type BellItem } from "./AdminBell";
 
 type Badge = "pending" | "unread";
 interface NavLink { href: string; label: string; icon: string; badge?: Badge; also?: string[] }
@@ -39,7 +40,7 @@ export const BOTTOM_LINKS: NavLink[] = [{ href: "/settings", label: "Settings", 
 
 const STORE = "gp-nav-groups";
 
-export function Nav({ houseName, logout, userName, pending = 0, unread = 0 }: { houseName: string; logout: () => Promise<void>; userName?: string; pending?: number; unread?: number }) {
+export function Nav({ houseName, logout, userName, pending = 0, unread = 0, recent = [] }: { houseName: string; logout: () => Promise<void>; userName?: string; pending?: number; unread?: number; recent?: BellItem[] }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [prevPath, setPrevPath] = useState(pathname);
@@ -106,9 +107,10 @@ export function Nav({ houseName, logout, userName, pending = 0, unread = 0 }: { 
   return (
     <>
       <header className="sticky top-0 z-40 flex items-center justify-between bg-walnut px-4 py-2.5 text-[#f6ead4] md:hidden">
-        <Link href="/" className="font-display text-lg font-semibold">🎲 {houseName}</Link>
+        <Link href="/" className="min-w-0 truncate font-display text-base font-semibold">🎲 {houseName}</Link>
         <div className="flex items-center gap-2">
-          <Link href="/welcome" className="rounded-full border border-white/25 px-3 py-1.5 text-xs font-semibold" data-testid="to-guest-pill">Guest view</Link>
+          <AdminBell unread={unread} items={recent} variant="sheet" />
+          <Link href="/welcome" className="whitespace-nowrap rounded-full border border-white/25 px-3 py-1.5 text-xs font-semibold" data-testid="to-guest-pill">Guest view</Link>
           <button className="relative rounded-lg border border-white/25 px-3 py-1.5 text-sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             {open ? "Close" : "Menu"}
             {!open && topBubble > 0 && <span className="absolute -right-1 -top-1 size-3 rounded-full bg-amber" aria-hidden />}
@@ -123,8 +125,11 @@ export function Nav({ houseName, logout, userName, pending = 0, unread = 0 }: { 
           </div>
         )}
       </header>
-      <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col bg-walnut p-4 md:flex">
-        <Link href="/" className="mb-4 block font-display text-xl font-semibold text-[#f6ead4]">🎲 {houseName}</Link>
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col bg-walnut p-4 md:flex">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <Link href="/" className="block font-display text-xl font-semibold text-[#f6ead4]">🎲 {houseName}</Link>
+          <AdminBell unread={unread} items={recent} variant="popover" />
+        </div>
         <div className="flex-1 overflow-y-auto">{list}</div>
         {userName && <p className="mb-2 mt-2 truncate px-1 text-xs text-[#cdbb9c]">Signed in as {userName}</p>}
         <form action={logout}>
