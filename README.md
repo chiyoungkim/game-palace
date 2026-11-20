@@ -52,6 +52,8 @@ Stop the dev server before running migrate/seed (PGlite allows one process at a 
 | `APP_ENCRYPTION_KEY` | for Google Calendar sync | 32-byte key (64 hex characters or base64) that encrypts the saved Google refresh token. See "Two-way Google Calendar sync" |
 | `BACKUP_ENCRYPTION_KEY` | production | 32-byte key (64 hex characters or base64) that encrypts the daily backups. Without it no backups are made and you get an alert. See "Backups" |
 | `CRON_SECRET` | production | Random string. Vercel sends it as `Authorization: Bearer ...` to `/api/cron/daily`; the route refuses anything else. Without it the daily job simply never runs |
+| `TALLY_LINK_SECRET` | optional | Shared secret (32+ random characters) for the Tally link. Put the same value in Tally as `GAME_PALACE_LINK_SECRET`. Unset = the Tally integration is off and its endpoints answer 404 |
+| `TALLY_BASE_URL` | optional | Where Tally lives. Default `https://tally.chiyoung.kim` |
 
 ## Who can sign in (roles)
 
@@ -266,6 +268,16 @@ The app includes an MCP server, so an admin can ask Claude things like "who is s
 **Revoke**: Settings, Claude connector, **Revoke** next to the app. The same page shows the last 50 things Claude did. You can also remove the connector in Claude.
 
 **Honest caveat**: this was built to the MCP authorization spec (OAuth 2.1 with PKCE, dynamic client registration, protected-resource metadata) and tested end to end with the official MCP SDK client against the route handlers in automated tests. It has not been tested against the real Claude connector round trip, because that needs the deployed https URL. If Connect fails, check that `APP_URL` is exactly the address Claude reaches.
+
+## Tally link (split costs after a trip)
+
+Game Palace can hand people and trips to Tally, the cost-splitting app (both apps follow `INTEGRATION-CONTRACT.md`).
+1. Make a secret (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) and set it as `TALLY_LINK_SECRET` here and as `GAME_PALACE_LINK_SECRET` in Tally. Set `TALLY_BASE_URL` if Tally isn't at the default address. Redeploy both.
+2. Settings, **Integrations** shows whether the secret and address are set. "Test connection" only checks this app's own settings; the real end-to-end test is giving one person access (next step).
+3. Open a person under **People** and switch on **Give Tally access** (or tick several on the People page and press "Give Tally access to selected"). Tally creates their account (they sign in to Tally with Google using the same email), links an existing one, or, for people without an email, creates a "ghost" so their share is still tracked. Switching it off only clears the flag here; nothing is removed in Tally.
+4. Tally can then ask the Game Palace who was at a stay or event. Those requests are signed (HMAC-SHA256, 5 minute window, replays refused) and return only names, emails, titles, dates and the place. Never notes, addresses or comments. A non-admin only ever sees trips they were part of; admins see all approved stays and confirmed events.
+
+The last 20 calls in either direction (status only, no contents) are listed on the Integrations page. Failures raise the usual error alert.
 
 ## Roadmap
 

@@ -129,6 +129,13 @@ export const users = pgTable("users", {
   gppEnabled: boolean("gpp_enabled").notNull().default(false),
   /** null = added by an admin; "signup" = created themselves through open / join-link sign-up */
   joinedVia: text("joined_via"),
+  /** Tally integration: this person has (or was given) a Tally account. See SPEC section K. */
+  tallyAccess: boolean("tally_access").notNull().default(false),
+  tallyPersonId: text("tally_person_id"),
+  tallyLinkedAt: ts("tally_linked_at"),
+  /** created | linked | exists | created_ghost | error */
+  tallyStatus: text("tally_status"),
+  tallyError: text("tally_error"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
@@ -818,3 +825,12 @@ export const mcpAuditLog = pgTable(
   },
   (t) => [index("mcp_audit_token_idx").on(t.tokenId, t.createdAt)],
 );
+
+/** Calls to and from Tally (status only, never bodies). Pruned to the newest rows by the app. */
+export const integrationLog = pgTable("integration_log", {
+  id: serial("id").primaryKey(),
+  direction: text("direction").notNull(),
+  endpoint: text("endpoint").notNull(),
+  status: integer("status").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});

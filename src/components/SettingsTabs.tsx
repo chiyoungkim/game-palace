@@ -4,11 +4,12 @@ const TABS = [
   { href: "/settings", label: "General & BGG", key: "general" },
   { href: "/settings/calendar", label: "Calendar sync", key: "calendar" },
   { href: "/settings/connector", label: "Claude connector", key: "connector" },
+  { href: "/settings/integrations", label: "Integrations", key: "integrations" },
   { href: "/settings/backups", label: "Backups", key: "backups" },
   { href: "/settings/errors", label: "Errors", key: "errors" },
 ];
 
-export function SettingsTabs({ current }: { current: "general" | "calendar" | "connector" | "backups" | "errors" }) {
+export function SettingsTabs({ current }: { current: "general" | "calendar" | "connector" | "integrations" | "backups" | "errors" }) {
   return (
     <nav aria-label="Settings sections" className="mb-4 flex gap-1 overflow-x-auto border-b border-line" data-testid="settings-tabs">
       {TABS.map((t) => (

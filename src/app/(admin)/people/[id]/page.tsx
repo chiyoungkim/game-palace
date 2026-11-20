@@ -11,6 +11,8 @@ import { PrivateNotes } from "@/components/PrivateNotes";
 import { loadFavorites } from "@/lib/favorites-data";
 import { adminEmailsFromEnv, isAdminEmail } from "@/lib/roles";
 import { hasGuest } from "@/lib/stay-guests";
+import { setTallyAccess } from "@/app/actions/tally";
+import { linkSecret } from "@/lib/integration/sign";
 
 export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {
   const me = await requireAdminPage();
@@ -69,6 +71,25 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
               </ActionForm>
             </div>
           </Section>
+          {linkSecret() && (
+            <Section title="Tally">
+              <ActionForm action={setTallyAccess} className="space-y-2" data-testid="tally-card">
+                <Hidden name="id" value={person.id} />
+                <div className="flex flex-wrap items-center gap-3">
+                  <button name="on" value={person.tallyAccess ? "off" : "on"} role="switch" aria-checked={person.tallyAccess} aria-label="Give Tally access" data-testid="tally-switch" className={`relative h-6 w-11 rounded-full transition-colors ${person.tallyAccess ? "bg-brand" : "bg-muted/40"}`}>
+                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${person.tallyAccess ? "left-[22px]" : "left-0.5"}`} />
+                  </button>
+                  <span className="text-sm font-medium">Give Tally access</span>
+                  {person.tallyAccess && person.tallyStatus && person.tallyStatus !== "error" && <span className="badge bg-moss/15 text-moss" data-testid="tally-status">{person.tallyStatus === "created" ? "Tally account created" : person.tallyStatus === "linked" ? "Linked to existing Tally account" : person.tallyStatus === "exists" ? "Already in Tally" : "Ghost in Tally"}{person.tallyLinkedAt ? ` · ${fmtShort(person.tallyLinkedAt, tz)}` : ""}</span>}
+                </div>
+                {person.tallyStatus === "error" && person.tallyError && <p className="text-sm text-danger" data-testid="tally-error">Last try failed: {person.tallyError}</p>}
+                <p className="text-xs text-muted">
+                  {person.email ? "Creates (or links) their account in Tally, so you can split costs with them. They sign in to Tally with Google using this email." : "This person has no email, so Tally gets a ghost: they can't sign in there, but their share of costs is still tracked and you can link a real account later."}
+                  {" "}Switching it off only clears the flag here. It does not delete anything in Tally; remove them there if needed.
+                </p>
+              </ActionForm>
+            </Section>
+          )}
           <Section title="Stay history">
             {stays.length === 0 ? (
               <p className="text-sm text-muted">No stays yet.</p>

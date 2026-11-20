@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySession } from "@/lib/auth";
 
-// The connector routes (/api/mcp, /oauth/*, /.well-known/*) authenticate themselves (bearer tokens, or the session on the consent page).
-const PUBLIC = ["/login", "/not-invited", "/api/auth/google", "/api/calendar/", "/api/cron/", "/api/google-calendar/webhook", "/api/mcp", "/oauth/register", "/oauth/token", "/oauth/authorize", "/.well-known/"];
+// /api/integrations/tally/* authenticate by HMAC signature only (see SPEC section K). The connector routes (/api/mcp, /oauth/*, /.well-known/*) authenticate themselves (bearer tokens, or the session on the consent page).
+const PUBLIC = ["/login", "/not-invited", "/api/auth/google", "/api/calendar/", "/api/cron/", "/api/google-calendar/webhook", "/api/mcp", "/oauth/register", "/oauth/token", "/oauth/authorize", "/.well-known/", "/api/integrations/tally/"];
 
 /**
  * First gate: requires a validly signed session cookie. This does NOT decide who is an admin;

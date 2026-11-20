@@ -633,7 +633,47 @@ describe("MCP connector migration (0018) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0018 are additive", () => {
+describe("Tally integration migration (0019) on a populated database", () => {
+  it("keeps users, stays, chores and the MCP tables; nobody has Tally access; the log table works", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(19) }); // production as of 0018
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role, notes) values ('Admin', 'a@example.com', 'admin', 'keep me'), ('Vis', null, 'visitor', null);
+      insert into stays (guest_id, arrive_at, depart_at, status) values (2, now(), now() + interval '2 days', 'approved');
+      insert into stay_guests (stay_id, user_id, is_primary) values (1, 2, true);
+      insert into chores (title, schedule_type, due_date) values ('Wipe counters', 'one_off', '2026-12-01');
+      insert into oauth_clients (client_id, client_name, redirect_uris) values ('c1', 'Claude', '["https://claude.ai/cb"]');
+      insert into mcp_audit_log (user_id, client_id, tool, write, args_summary, result) values (1, 'c1', 'get_overview', false, '{}', 'ok');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(20) });
+    const users = (await client.query<{ n: string; a: boolean; p: string | null; s: string | null; e: string | null; l: Date | null; notes: string | null }>("select name as n, tally_access as a, tally_person_id as p, tally_status as s, tally_error as e, tally_linked_at as l, notes from users order by id")).rows;
+    expect(users).toEqual([{ n: "Admin", a: false, p: null, s: null, e: null, l: null, notes: "keep me" }, { n: "Vis", a: false, p: null, s: null, e: null, l: null, notes: null }]);
+    expect((await client.query("select * from stays")).rows).toHaveLength(1);
+    expect((await client.query("select * from stay_guests")).rows).toHaveLength(1);
+    expect((await client.query("select * from chores")).rows).toHaveLength(1);
+    expect((await client.query("select * from oauth_clients")).rows).toHaveLength(1);
+    expect((await client.query("select * from mcp_audit_log")).rows).toHaveLength(1);
+    expect((await client.query("select * from integration_log")).rows).toHaveLength(0);
+    await client.exec("insert into integration_log (direction, endpoint, status) values ('in', 'GET /x', 200); update users set tally_access = true, tally_status = 'created', tally_person_id = 't1' where id = 2;");
+    expect((await client.query("select * from integration_log")).rows).toHaveLength(1);
+    expect((await client.query<{ a: boolean }>("select tally_access as a from users where id = 2")).rows[0].a).toBe(true);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0019 are additive", () => {
+  it("0019 only creates a table and adds nullable or defaulted columns", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0019_tally_integration.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts).toHaveLength(6);
+    expect(stmts.every((x) => /^(CREATE TABLE "integration_log"|ALTER TABLE "users" ADD COLUMN "tally_\w+" (boolean DEFAULT false NOT NULL|text|timestamp with time zone);?)/.test(x))).toBe(true);
+  });
   it("0018 only creates tables, indexes and foreign keys", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0018_mcp_connector.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -675,7 +715,7 @@ describe("migrations 0002-0018 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql", "0019_tally_integration.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });
