@@ -248,6 +248,25 @@ you don't want, import. Only games you own and non-expansions are listed by defa
 same name) are skipped. Or paste a list of names, one per line. Once `BGG_API_TOKEN` is set, **Fill details from BGG** fills in
 missing players / time / weight / description / image without overwriting anything you entered.
 
+## Use the Game Palace from Claude (MCP connector)
+
+The app includes an MCP server, so an admin can ask Claude things like "who is staying next weekend?" or "add milk and eggs to the grocery list" and have it happen.
+
+**Add it in Claude**
+1. Sign in to the Game Palace as an admin and open **Settings, Claude connector**. Copy the connector URL (it is `APP_URL` plus `/api/mcp`, so make sure `APP_URL` is your real https address).
+2. In Claude, open Settings, Connectors, **Add custom connector**, paste the URL and save.
+3. Press **Connect**. You sign in to the Game Palace if needed and see "Allow Claude to read and update the Game Palace as you?". Choose **Allow**.
+
+**What it can do**: read stays, availability, rooms, people, pending requests, this week's chores (with checklist items), groceries, recipes, the meal plan, games, events, polls and points. It can add or change: stays (approved or as a request), tick or complete chores, snooze chores, grocery items, regenerate the grocery list, recipes, meal plans, events, polls and games (BoardGameGeek lookup when `BGG_API_TOKEN` is set). Every change re-checks the same house rules as the app and returns any warnings.
+
+**What it cannot do**: approve or decline requests, delete anything, spend or adjust points, change people, roles or settings, turn sign-up on or off, use Preview as, or touch backups. Do those in the app.
+
+**Safety**: only admins can connect, and Claude acts as that admin. If the person is demoted or disabled the connector stops working on the very next call. Text written by guests is returned to Claude in fields marked as untrusted data. Limits are 120 calls and 30 changes per 10 minutes per connection. Tokens are stored only as hashes (access tokens last 1 hour, refresh tokens 30 days and rotate).
+
+**Revoke**: Settings, Claude connector, **Revoke** next to the app. The same page shows the last 50 things Claude did. You can also remove the connector in Claude.
+
+**Honest caveat**: this was built to the MCP authorization spec (OAuth 2.1 with PKCE, dynamic client registration, protected-resource metadata) and tested end to end with the official MCP SDK client against the route handlers in automated tests. It has not been tested against the real Claude connector round trip, because that needs the deployed https URL. If Connect fails, check that `APP_URL` is exactly the address Claude reaches.
+
 ## Roadmap
 
 1. (done) Admin-only stays, rooms, people, calendar, cleaning, supplies, events, availability, ICS, library, Google sign-in and roles, read-only visitor page.

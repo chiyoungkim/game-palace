@@ -190,6 +190,7 @@ describe("admin-only guest notes and favorites never reach a visitor", () => {
     const allowed = new Set([
       "db/schema.ts", "lib/favorites-data.ts", "lib/kitchen-data.ts", "lib/groceries.ts",
       "components/PrivateNotes.tsx", "app/actions/private-notes.ts", "app/actions/kitchen.ts",
+      "lib/mcp/reads.ts", "lib/mcp/writes.ts", // MCP tools run only for a valid admin bearer token (re-checked on every request)
     ]);
     const adminPage = /^app\/\(admin\)\//;
     for (const h of hits) expect(allowed.has(h) || adminPage.test(h), `${h} is not allowed to read favorites/notes`).toBe(true);

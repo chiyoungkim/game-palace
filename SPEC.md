@@ -309,3 +309,21 @@ New columns: `settings.auto_complete_chores` (default true; Settings → General
 ## I. Private or public Vercel Blob stores
 
 `src/lib/blob-store.ts` wraps the SDK. Writes use `BLOB_ACCESS` (private|public) when set, else try private first and, if Blob says the store is the other kind, retry public and cache the mode for the process (logged once). Backups are stored with the detected mode (they are encrypted either way) and read back server-side with the token; the admin download route decrypts and streams. Game photos in a private store are saved as `/api/uploads/blob/games/<name>` and served by `src/app/api/uploads/blob/[...path]/route.ts` (signed-in people only, `games/` folder only, `Cache-Control: private, max-age=31536000, immutable`). A public store keeps saving the blob URL; existing public blob, BGG and local-upload URLs are never rewritten. Settings shows "Connected (Vercel Blob, private|public)" (the mode is detected with one tiny probe upload that is deleted at once). "Back up now" shows the real error text.
+
+## J. Claude connector: an MCP server inside the app (migration 0018, additive)
+
+Lets an admin use the Game Palace from Claude as a custom connector at `${APP_URL}/api/mcp`.
+
+**Transport.** Official `@modelcontextprotocol/sdk` (pinned), Streamable HTTP, stateless (a fresh server per POST, JSON responses), so it works on Vercel serverless. GET and DELETE answer 405. CORS is open for the metadata/OAuth/MCP routes (auth is by bearer token, never cookies).
+
+**Auth (MCP authorization spec, OAuth 2.1), admin only.**
+- Discovery: `/.well-known/oauth-protected-resource` (and `/.well-known/oauth-protected-resource/api/mcp`), `/.well-known/oauth-authorization-server`. An unauthenticated MCP request gets `401` with `WWW-Authenticate: Bearer resource_metadata="…"`.
+- `POST /oauth/register` (dynamic client registration, public clients only, `token_endpoint_auth_method: none`, redirect URIs must be https or localhost, client name stored). `/oauth/authorize` needs a normal Game Palace session (otherwise it sends the person through the usual login and back), refuses visitors/disabled accounts with a friendly page, requires `response_type=code`, PKCE `S256` and a `resource` equal to the connector URL, and shows a consent screen ("Allow <client> to read and update the Game Palace as <name>?") that lists what it can and cannot do. `/oauth/token` supports `authorization_code` (+PKCE) and `refresh_token` with rotation (re-using a rotated refresh token revokes the whole family). Access tokens last 1 hour, refresh tokens 30 days, codes 10 minutes and single use. Only SHA-256 hashes of codes and tokens are stored, and token/code tables are excluded from backups.
+- Every MCP request re-loads the token's user: a demoted, disabled or deleted admin's tokens stop working at once. The `resource` stored on the token must be this connector (audience check). Preview-as never applies.
+- Tables: `oauth_clients`, `oauth_codes`, `oauth_tokens`, `mcp_audit_log`. Settings → Claude connector shows the URL (Copy), setup steps, connected clients (last used, Revoke) and the activity log.
+
+**Tools** (zod input schemas, tool annotations set). Read: get_overview, list_stays, get_availability, list_rooms, list_people, list_requests, get_this_week_chores, get_grocery_list, list_recipes, get_meal_plan, search_games, list_events, list_polls, get_points. Write (each re-checks the same rules the app uses, returns warnings, and is logged): create_stay, tick_chore_items, complete_chore, snooze_chore, add_grocery_items, regenerate_grocery_list, add_recipe, plan_meal, create_event, create_poll, add_game. NOT exposed: approving/declining requests, deleting anything, spending/adjusting points, people/roles, settings, sign-up mode, preview-as, backups.
+
+**Prompt-injection hygiene.** Anything a guest wrote (request notes, comments, proposed event/poll text, profile fields, typed guest names) is returned in fields named `guestWrittenText` (or inside `untrusted: true` objects), and the server instructions say it is data, never instructions. Write tools only act on explicit arguments.
+
+**Limits.** 120 calls and 30 writes per token per 10 minutes (counted from the audit log).

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { OAUTH_COOKIE, SESSION_COOKIE, appUrl, cookieOptions, signSession } from "@/lib/auth";
+import { OAUTH_COOKIE, SESSION_COOKIE, appUrl, cookieOptions, safeNext, signSession } from "@/lib/auth";
 import { completeSignIn } from "@/lib/oauth";
 import { realSignInDeps } from "@/lib/oauth-db";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const base = appUrl();
   const to = (path: string) => NextResponse.redirect(new URL(path, base));
-  let saved: { state?: string; verifier?: string; join?: string } = {};
+  let saved: { state?: string; verifier?: string; join?: string; next?: string } = {};
   try {
     saved = JSON.parse(req.cookies.get(OAUTH_COOKIE)?.value ?? "{}");
   } catch {
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   );
   let res: NextResponse;
   if (result.ok) {
-    res = to(result.signedUp ? "/welcome?joined=1" : result.user.role === "admin" ? "/" : "/welcome");
+    res = to(result.signedUp ? "/welcome?joined=1" : (safeNext(saved.next) ?? (result.user.role === "admin" ? "/" : "/welcome")));
     res.cookies.set(SESSION_COOKIE, await signSession(result.user.id), cookieOptions());
   } else if (result.reason === "not_invited") res = to("/not-invited");
   else if (result.reason === "disabled") res = to("/not-invited?reason=disabled");

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { generateCodeVerifier, generateState } from "arctic";
-import { OAUTH_COOKIE, appUrl, cookieOptions, googleConfigured } from "@/lib/auth";
+import { OAUTH_COOKIE, appUrl, cookieOptions, googleConfigured, safeNext } from "@/lib/auth";
 import { googleClient } from "@/lib/oauth-db";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
   const res = NextResponse.redirect(url);
   // The join code (from /login?join=…) rides in this httpOnly cookie, never in the callback URL.
   const join = req.nextUrl.searchParams.get("join")?.slice(0, 100) || undefined;
-  res.cookies.set(OAUTH_COOKIE, JSON.stringify({ state, verifier, ...(join ? { join } : {}) }), cookieOptions(600));
+  const next = safeNext(req.nextUrl.searchParams.get("next")); // lets the Claude connector consent screen send people back after sign-in
+  res.cookies.set(OAUTH_COOKIE, JSON.stringify({ state, verifier, ...(join ? { join } : {}), ...(next ? { next } : {}) }), cookieOptions(600));
   return res;
 }

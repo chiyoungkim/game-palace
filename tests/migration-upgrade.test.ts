@@ -599,7 +599,46 @@ describe("auto-complete migration (0017) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0017 are additive", () => {
+describe("MCP connector migration (0018) on a populated database", () => {
+  it("keeps users, stays, chores and settings untouched; the four new tables start empty and work", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(18) }); // production as of 0017
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role) values ('Admin', 'a@example.com', 'admin'), ('Vis', 'v@example.com', 'visitor');
+      insert into chores (title, schedule_type, due_date) values ('Wipe counters', 'one_off', '2026-12-01');
+      insert into chore_completions (chore_id, note) values (1, 'done by hand');
+      insert into stays (guest_id, arrive_at, depart_at, status) values (2, now(), now() + interval '2 days', 'approved');
+    `);
+    await migrate(db, { migrationsFolder: migrationsFolder(19) });
+    expect((await client.query("select * from users")).rows).toHaveLength(2);
+    expect((await client.query("select * from stays")).rows).toHaveLength(1);
+    expect((await client.query<{ h: string }>("select house_name as h from settings")).rows[0].h).toBe("My House");
+    expect((await client.query("select * from chore_completions")).rows).toHaveLength(1);
+    for (const t of ["oauth_clients", "oauth_codes", "oauth_tokens", "mcp_audit_log"]) expect((await client.query(`select * from ${t}`)).rows).toHaveLength(0);
+    await client.exec(`
+      insert into oauth_clients (client_id, client_name, redirect_uris) values ('c1', 'Claude', '["https://claude.ai/cb"]');
+      insert into oauth_tokens (family_id, access_hash, refresh_hash, client_id, user_id, resource, access_expires_at, refresh_expires_at) values ('f', 'a', 'r', 'c1', 1, 'https://x/api/mcp', now(), now());
+      insert into mcp_audit_log (user_id, client_id, tool, write, args_summary, result) values (1, 'c1', 'get_overview', false, '{}', 'ok');
+    `);
+    await client.exec("delete from users where id = 1"); // removing a person removes their tokens, keeps the log row
+    expect((await client.query("select * from oauth_tokens")).rows).toHaveLength(0);
+    expect((await client.query<{ u: number | null }>("select user_id as u from mcp_audit_log")).rows).toEqual([{ u: null }]);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0018 are additive", () => {
+  it("0018 only creates tables, indexes and foreign keys", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0018_mcp_connector.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts.every((x) => /^(CREATE TABLE "(oauth_clients|oauth_codes|oauth_tokens|mcp_audit_log)"|ALTER TABLE "\w+" ADD CONSTRAINT|CREATE (UNIQUE )?INDEX )/.test(x))).toBe(true);
+  });
   it("0017 only adds three defaulted boolean columns", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0017_auto_complete_chores.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -636,7 +675,7 @@ describe("migrations 0002-0017 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

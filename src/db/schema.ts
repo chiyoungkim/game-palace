@@ -753,3 +753,68 @@ export const calendarSyncLog = pgTable("calendar_sync_log", {
   detail: text("detail"),
   ok: boolean("ok").notNull().default(true),
 });
+
+/* ---------------- Claude connector (MCP) ---------------- */
+
+/** OAuth clients registered dynamically (public clients: PKCE, no secret). */
+export const oauthClients = pgTable("oauth_clients", {
+  id: serial("id").primaryKey(),
+  clientId: text("client_id").notNull().unique(),
+  clientName: text("client_name").notNull(),
+  redirectUris: jsonb("redirect_uris").$type<string[]>().notNull().default([]),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** Authorization codes: only the SHA-256 of the code is stored; single use, short-lived. */
+export const oauthCodes = pgTable("oauth_codes", {
+  id: serial("id").primaryKey(),
+  codeHash: text("code_hash").notNull().unique(),
+  clientId: text("client_id").notNull(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: text("code_challenge").notNull(),
+  resource: text("resource").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** One row per issued access/refresh pair. Only hashes are stored. `familyId` ties a rotation chain together. */
+export const oauthTokens = pgTable(
+  "oauth_tokens",
+  {
+    id: serial("id").primaryKey(),
+    familyId: text("family_id").notNull(),
+    accessHash: text("access_hash").notNull().unique(),
+    refreshHash: text("refresh_hash").notNull().unique(),
+    clientId: text("client_id").notNull(),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    resource: text("resource").notNull(),
+    accessExpiresAt: ts("access_expires_at").notNull(),
+    refreshExpiresAt: ts("refresh_expires_at").notNull(),
+    /** set when this pair was exchanged for a newer one (rotation) */
+    rotatedAt: ts("rotated_at"),
+    revokedAt: ts("revoked_at"),
+    lastUsedAt: ts("last_used_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("oauth_tokens_user_idx").on(t.userId), index("oauth_tokens_family_idx").on(t.familyId)],
+);
+
+/** Every tool call made through the connector (reads and writes). Args are truncated summaries, never secrets. */
+export const mcpAuditLog = pgTable(
+  "mcp_audit_log",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    clientId: text("client_id"),
+    tokenId: integer("token_id"),
+    tool: text("tool").notNull(),
+    write: boolean("write").notNull().default(false),
+    argsSummary: text("args_summary").notNull().default(""),
+    result: text("result").$type<"ok" | "error">().notNull(),
+    detail: text("detail"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("mcp_audit_token_idx").on(t.tokenId, t.createdAt)],
+);

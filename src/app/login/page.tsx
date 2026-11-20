@@ -1,7 +1,7 @@
 import { asc } from "drizzle-orm";
 import { devLogin } from "@/app/actions/auth";
 import { getDb, schema } from "@/db";
-import { devLoginEnabled, googleConfigured } from "@/lib/auth";
+import { devLoginEnabled, googleConfigured, safeNext } from "@/lib/auth";
 import { DevBanner } from "@/components/DevBanner";
 
 export const metadata = { title: "Sign in · Game Palace" };
@@ -15,12 +15,14 @@ const ERRORS: Record<string, string> = {
   signup_limit: "Lots of people have signed up in the last day, so new sign-ups are paused. Please try again tomorrow or ask the host.",
 };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; join?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; join?: string; next?: string }> }) {
   const sp = await searchParams;
   const dev = devLoginEnabled();
   const policy = (await (await getDb()).select({ mode: schema.settings.signupMode }).from(schema.settings).limit(1))[0];
   const mode = policy?.mode ?? "invite_only";
-  const joinParam = sp.join ? `?join=${encodeURIComponent(sp.join)}` : "";
+  const next = safeNext(sp.next);
+  const qs = [sp.join ? `join=${encodeURIComponent(sp.join)}` : "", next ? `next=${encodeURIComponent(next)}` : ""].filter(Boolean).join("&");
+  const joinParam = qs ? `?${qs}` : "";
   const users = dev ? await (await getDb()).select().from(schema.users).orderBy(asc(schema.users.role), asc(schema.users.name)) : [];
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-walnut px-4 py-8">
@@ -51,6 +53,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <div className="card w-full max-w-sm border-amber p-5" data-testid="dev-login">
           <DevBanner />
           <form action={devLogin} className="mt-3 space-y-3">
+            {next && <input type="hidden" name="next" value={next} />}
             <label className="label" htmlFor="userId">Sign in as</label>
             <select id="userId" name="userId" className="input" defaultValue="">
               <option value="" disabled>Choose a user…</option>

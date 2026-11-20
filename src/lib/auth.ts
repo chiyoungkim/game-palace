@@ -70,3 +70,9 @@ export function safeEqual(a: string, b: string): boolean {
   for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
   return diff === 0;
 }
+
+/** Where to send someone after sign-in: only the connector's consent screen is allowed (never an arbitrary or external URL). */
+export function safeNext(raw: string | null | undefined): string | null {
+  if (!raw || raw.length > 2500 || !raw.startsWith("/oauth/authorize?") || raw.includes("\\") || raw.includes("\n")) return null;
+  return raw;
+}
