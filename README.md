@@ -295,3 +295,7 @@ The last 20 calls in either direction (status only, no contents) are listed on t
 - Game library > "Refresh from BGG" runs in the background (batches of 20 ids, about 1.1s apart, fresh data), with progress and a per-game diff of the last run. BGG answering 202/429 twice stops the run with a clear status and an error alert.
 - Settings > BoardGameGeek > "Weekly automatic BGG refresh" is OFF by default; when on, the daily cron refreshes about 1/7 of synced games per day.
 - `BGG_API_BASE` is a test-only override for the BGG URL; never set it in production.
+
+## Tools (Token Tracker and friends)
+
+Everyone who is signed in gets a **Tools** menu. The first tool is the **Token Tracker** for Magic: The Gathering games: tokens, stacks, counters, attachments, graveyard, saved tokens and several named boards. What you save is private to you (hosts can't open it, and it is left out of backups) and is stored on the server, so it follows you between your phone and laptop. **Profile > My tool data** shows how much you've saved and lets you export or delete it. Settings shows hosts totals only. Card art comes from Scryfall through the app; if it's down you see "Art unavailable — retry". New tools are added in `src/lib/applets/registry.ts` plus a component in `src/applets/<id>/`.

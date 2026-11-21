@@ -4,9 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AdminBell, type BellItem } from "./AdminBell";
+import { appletsFor } from "@/lib/applets/registry";
 
 type Badge = "pending" | "unread";
-interface NavLink { href: string; label: string; icon: string; badge?: Badge; also?: string[] }
+interface NavLink { href: string; label: string; icon: string; badge?: Badge; also?: string[]; exact?: boolean }
 interface NavGroup { id: string; label: string; links: NavLink[] }
 
 /** Top, ungrouped. */
@@ -35,6 +36,7 @@ export const GROUPS: NavGroup[] = [
     { href: "/house-guide", label: "House guide", icon: "📖" },
   ] },
   { id: "games", label: "Games", links: [{ href: "/library", label: "Game library", icon: "🎲" }] },
+  { id: "tools", label: "Tools", links: [{ href: "/tools", label: "All tools", icon: "🧰", exact: true }, ...appletsFor("admin").map((a) => ({ href: a.route, label: a.name, icon: a.icon }))] },
 ];
 export const BOTTOM_LINKS: NavLink[] = [{ href: "/settings", label: "Settings", icon: "⚙️" }];
 
@@ -62,7 +64,7 @@ export function Nav({ houseName, logout, userName, pending = 0, unread = 0, rece
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
-  const active = (l: NavLink) => [l.href, ...(l.also ?? [])].some((h) => (h === "/" ? pathname === "/" : pathname === h || pathname.startsWith(h + "/")));
+  const active = (l: NavLink) => [l.href, ...(l.also ?? [])].some((h) => (h === "/" || l.exact ? pathname === h : pathname === h || pathname.startsWith(h + "/")));
   const count = (b?: Badge) => (b === "pending" ? pending : b === "unread" ? unread : 0);
   const toggle = (id: string) => {
     setClosed((c) => {

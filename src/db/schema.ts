@@ -834,3 +834,20 @@ export const integrationLog = pgTable("integration_log", {
   status: integer("status").notNull(),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
+
+/** Private per-user data for tools ("applets"): one JSON object per (applet, user, key). Never readable by anyone else, admins included. */
+export const appletData = pgTable(
+  "applet_data",
+  {
+    id: serial("id").primaryKey(),
+    appletId: text("applet_id").notNull(),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    value: jsonb("value").$type<Record<string, unknown>>().notNull(),
+    version: integer("version").notNull().default(1),
+    sizeBytes: integer("size_bytes").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [unique("applet_data_uq").on(t.appletId, t.userId, t.key), index("applet_data_user_idx").on(t.userId, t.appletId)],
+);

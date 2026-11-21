@@ -7,7 +7,7 @@ import journal from "../../drizzle/meta/_journal.json";
 import { decryptBytes, encryptBytes, isEncrypted } from "./crypto";
 
 /** Tables that are never part of a backup document (metadata about the backups themselves). */
-export const EXCLUDED_TABLES = new Set(["backups", "oauth_codes", "oauth_tokens"]); // live credentials are never copied into backups
+export const EXCLUDED_TABLES = new Set(["backups", "oauth_codes", "oauth_tokens", "applet_data"]); // live credentials and people's private tool data are never copied into backups (an admin can download a backup)
 
 export const latestSchemaVersion = (): string => (journal.entries[journal.entries.length - 1] as { tag: string }).tag;
 export const schemaVersionIndex = (tag: string): number => journal.entries.findIndex((e) => (e as { tag: string }).tag === tag);

@@ -422,6 +422,17 @@ export async function regenerateCalendarToken() {
   refresh();
 }
 
+/** Deletes everything this person saved in one tool (Profile > My tool data). Only ever their own rows. */
+export async function deleteMyAppletData(fd: FormData) {
+  const user = await requireUser();
+  const id = String(fd.get("appletId") ?? "");
+  const { getApplet } = await import("@/lib/applets/registry");
+  const { deleteAll } = await import("@/lib/applets/data");
+  if (!getApplet(id)) return;
+  await deleteAll(user.id, id);
+  revalidatePath("/profile");
+}
+
 /* ---------------- notifications ---------------- */
 
 export async function markNotificationRead(fd: FormData) {

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { appletsFor } from "@/lib/applets/registry";
 
 interface L { href: string; label: string; icon: string; exact?: boolean; dot?: boolean }
 const HOME: L = { href: "/welcome", label: "Home", icon: "🏠", exact: true };
@@ -10,11 +11,12 @@ const CAL: L = { href: "/welcome/calendar", label: "Calendar", icon: "🗓" };
 const REQ: L = { href: "/request", label: "Request", icon: "➕" };
 const STAYS: L = { href: "/my-stays", label: "My stays", icon: "🛏" };
 
-function groupsFor(pollDot: boolean, points: boolean): { id: string; label: string; links: L[]; dot?: boolean }[] {
+function groupsFor(pollDot: boolean, points: boolean, admin: boolean): { id: string; label: string; links: L[]; dot?: boolean }[] {
   return [
     { id: "events", label: "Events & polls", dot: pollDot, links: [{ href: "/welcome/events", label: "Events", icon: "🎉" }, { href: "/welcome/polls", label: "Polls", icon: "🗳", dot: pollDot }] },
     { id: "games", label: "Games", links: [{ href: "/shelf", label: "Game library", icon: "🎲" }, { href: "/shelf#requests", label: "My game requests", icon: "📨" }] },
     { id: "house", label: "The house", links: [{ href: "/guide", label: "House guide", icon: "📖" }] },
+    { id: "tools", label: "Tools", links: [{ href: "/tools", label: "All tools", icon: "🧰", exact: true }, ...appletsFor(admin ? "admin" : "visitor").map((a) => ({ href: a.route, label: a.name, icon: a.icon }))] },
     { id: "me", label: "Me", links: [{ href: "/profile", label: "Profile", icon: "🙂" }, { href: "/welcome/notifications", label: "Notifications", icon: "🔔" }, ...(points ? [{ href: "/profile#points", label: "Game Palace Points", icon: "⭐" }] : [])] },
   ];
 }
@@ -42,8 +44,8 @@ export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollD
     return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onDown); };
   }, []);
   const active = (href: string, exact?: boolean) => { const h = href.split("#")[0]; return exact ? pathname === h : pathname === h || pathname.startsWith(h + "/"); };
-  const groups = groupsFor(pollDot, points);
-  const moreActive = groups.some((g) => g.links.some((l) => active(l.href)));
+  const groups = groupsFor(pollDot, points, isAdmin);
+  const moreActive = groups.some((g) => g.links.some((l) => active(l.href, l.exact)));
   return (
     <>
       <header className="sticky top-0 z-40 bg-walnut text-[#f6ead4]">
@@ -54,7 +56,7 @@ export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollD
               <Link key={l.href} href={l.href} aria-current={active(l.href, l.exact) ? "page" : undefined} className={`rounded-lg px-2.5 py-1.5 text-sm font-medium ${active(l.href, l.exact) ? "bg-brand text-white" : "hover:bg-white/10"}`}>{l.label}</Link>
             ))}
             {groups.filter((g) => g.id !== "me").map((g) => {
-              const on = g.links.some((l) => active(l.href));
+              const on = g.links.some((l) => active(l.href, l.exact));
               return (
                 <div key={g.id} className="relative">
                   <button type="button" aria-expanded={menu === g.id} aria-haspopup="true" onClick={() => setMenu((m) => (m === g.id ? null : g.id))} className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-medium ${on ? "bg-brand text-white" : "hover:bg-white/10"}`}>

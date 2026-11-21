@@ -1,4 +1,4 @@
-import { regenerateCalendarToken, saveProfile } from "@/app/actions/portal";
+import { deleteMyAppletData, regenerateCalendarToken, saveProfile } from "@/app/actions/portal";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import { Check, Field, Section } from "@/components/ui";
 import { getCurrentUser, getPreview, requireUserPage } from "@/lib/authz";
@@ -8,6 +8,9 @@ import { loadProfile } from "@/lib/portal-data";
 import { loadMyPoints } from "@/lib/gpp-data";
 import { ensureSettings } from "@/lib/data";
 import { fmt } from "@/lib/time";
+import { usageFor } from "@/lib/applets/data";
+import { appletsFor } from "@/lib/applets/registry";
+import { fmtBytes } from "@/lib/applets/format";
 
 export const metadata = { title: "Profile · Game Palace" };
 
@@ -23,6 +26,10 @@ export default async function Profile() {
   const cats = realAdmin ? [...GUEST_CATS, ...ADMIN_CATS] : GUEST_CATS;
   const pts = await loadMyPoints(user.id);
   const tz = (await ensureSettings()).timezone;
+  // Tool data is private: nothing about it is shown while an admin previews someone.
+  const previewing = !!(await getPreview());
+  const toolUse = previewing ? null : await usageFor(user.id);
+  const myTools = appletsFor(user.role === "admin" ? "admin" : "visitor");
   const feed = `${appUrl()}/api/calendar/me/${u.calendarToken}`;
   return (
     <div className="space-y-5">
@@ -69,6 +76,23 @@ export default async function Profile() {
         </Section>
         <Submit pendingText="Saving…">Save profile</Submit>
       </ActionForm>
+      {toolUse && myTools.length > 0 && (
+        <Section title="My tool data">
+          <p className="text-sm text-muted">What you save in a tool is private to you. Nobody else, including the hosts, can read it.</p>
+          <ul className="mt-2 divide-y divide-line" data-testid="tool-data">
+            {myTools.map((a) => {
+              const u = toolUse.get(a.id);
+              return (
+                <li key={a.id} className="flex flex-wrap items-center gap-2 py-2" data-testid={`tool-data-${a.id}`}>
+                  <span className="min-w-0 flex-1 text-sm"><b>{a.icon} {a.name}</b><span className="block text-muted">{u ? `${fmtBytes(u.bytes)} · updated ${u.updatedAt ? fmt(u.updatedAt, tz, "MMM d, h:mm a") : "—"}` : "Nothing saved"}</span></span>
+                  {u && <a className="btn btn-sm" href={`/api/applets/${a.id}/export`} download data-testid="tool-export">Export</a>}
+                  {u && <form action={deleteMyAppletData}><input type="hidden" name="appletId" value={a.id} /><ConfirmButton message={`Delete everything you saved in ${a.name}? This can't be undone.`}>Delete all</ConfirmButton></form>}
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
       <Section title="Your personal calendar link">
         <p className="text-sm text-muted">Subscribe in Google Calendar or Apple Calendar to see your stays and the events you RSVP to. Keep this link private.</p>
         <input readOnly className="input mt-2 font-mono text-xs" value={feed} aria-label="Calendar feed URL" data-testid="feed-url" />

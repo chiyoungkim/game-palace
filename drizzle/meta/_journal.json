@@ -141,6 +141,13 @@
       "when": 1795187009805,
       "tag": "0019_tally_integration",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795224753529,
+      "tag": "0020_applet_data",
+      "breakpoints": true
     }
   ]
 }

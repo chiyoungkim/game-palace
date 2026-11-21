@@ -667,7 +667,47 @@ describe("Tally integration migration (0019) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0019 are additive", () => {
+describe("Applets migration (0020) on a populated database", () => {
+  it("keeps every existing table's rows, creates applet_data empty, enforces uniqueness and cascades with the user", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(20) }); // production as of 0019
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role, notes, tally_access) values ('Admin', 'a@example.com', 'admin', 'keep me', true), ('Vis', null, 'visitor', null, false);
+      insert into stays (guest_id, arrive_at, depart_at, status) values (2, now(), now() + interval '2 days', 'approved');
+      insert into stay_guests (stay_id, user_id, is_primary) values (1, 2, true);
+      insert into chores (title, schedule_type, due_date) values ('Wipe counters', 'one_off', '2026-12-01');
+      insert into integration_log (direction, endpoint, status) values ('in', 'GET /x', 200);
+    `);
+    expect((await client.query("select to_regclass('public.applet_data') as t")).rows[0]).toEqual({ t: null });
+    await migrate(db, { migrationsFolder: migrationsFolder(21) });
+    expect((await client.query<{ name: string; notes: string | null; tally_access: boolean }>("select name, notes, tally_access from users order by id")).rows).toEqual([{ name: "Admin", notes: "keep me", tally_access: true }, { name: "Vis", notes: null, tally_access: false }]);
+    for (const t of ["settings", "stays", "stay_guests", "chores", "integration_log"]) expect((await client.query(`select * from ${t}`)).rows).toHaveLength(1);
+    expect((await client.query("select * from applet_data")).rows).toHaveLength(0);
+    await client.exec(`insert into applet_data (applet_id, user_id, key, value, size_bytes) values ('token-tracker', 2, 'board', '{"tokens":[]}', 13)`);
+    const row = (await client.query<{ version: number }>("select version from applet_data")).rows[0];
+    expect(row.version).toBe(1);
+    await expect(client.exec(`insert into applet_data (applet_id, user_id, key, value, size_bytes) values ('token-tracker', 2, 'board', '{}', 2)`)).rejects.toThrow();
+    await client.exec(`insert into applet_data (applet_id, user_id, key, value, size_bytes) values ('token-tracker', 1, 'board', '{}', 2)`); // same key, another person
+    await client.exec("insert into users (name) values ('Temp')");
+    await client.exec(`insert into applet_data (applet_id, user_id, key, value, size_bytes) values ('token-tracker', 3, 'board', '{}', 2)`);
+    await client.exec("delete from users where id = 3");
+    expect((await client.query<{ user_id: number }>("select user_id from applet_data order by user_id")).rows).toEqual([{ user_id: 1 }, { user_id: 2 }]);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0020 are additive", () => {
+  it("0020 only creates the applet_data table, its foreign key and its index", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0020_applet_data.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts.every((x) => /^(CREATE TABLE "applet_data"|ALTER TABLE "applet_data" ADD CONSTRAINT|CREATE INDEX "applet_data_user_idx")/.test(x))).toBe(true);
+  });
   it("0019 only creates a table and adds nullable or defaulted columns", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0019_tally_integration.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -715,7 +755,7 @@ describe("migrations 0002-0019 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql", "0019_tally_integration.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql", "0019_tally_integration.sql", "0020_applet_data.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

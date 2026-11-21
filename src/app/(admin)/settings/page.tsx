@@ -20,12 +20,16 @@ import { ensureSettings } from "@/lib/data";
 import { desc } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { fmt } from "@/lib/time";
+import { aggregateCounts } from "@/lib/applets/data";
+import { APPLETS } from "@/lib/applets/registry";
+import { fmtBytes } from "@/lib/applets/format";
 
 export default async function SettingsPage() {
   await requireAdminPage();
   const s = await ensureSettings();
   const db = await getDb();
   const [previews, allUsers] = await Promise.all([db.select().from(schema.previewLog).orderBy(desc(schema.previewLog.startedAt)).limit(20), db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users)]);
+  const toolCounts = new Map((await aggregateCounts()).map((r) => [r.appletId, r]));
   const uname = new Map(allUsers.map((u) => [u.id, u.name]));
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
@@ -159,6 +163,15 @@ export default async function SettingsPage() {
           <form action={regenerateIcsToken} className="mt-3">
             <ConfirmButton message="Generate a new feed URL? The old one will stop working.">Regenerate URL</ConfirmButton>
           </form>
+        </Section>
+        <Section title="Tools">
+          <p className="mb-2 text-sm text-muted">Totals only. What people save in a tool is private to them: hosts cannot open it and it is left out of backups.</p>
+          <ul className="divide-y divide-line text-sm" data-testid="tool-aggregate">
+            {APPLETS.map((a) => {
+              const c = toolCounts.get(a.id);
+              return <li key={a.id} className="flex justify-between gap-3 py-1.5" data-testid={`tool-agg-${a.id}`}><span>{a.icon} {a.name}</span><span className="text-muted">{c ? `${c.people} ${c.people === 1 ? "person" : "people"} · ${c.items} saved ${c.items === 1 ? "item" : "items"} · ${fmtBytes(c.bytes)}` : "no one has used it yet"}</span></li>;
+            })}
+          </ul>
         </Section>
       </div>
     </div>
