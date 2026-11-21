@@ -58,7 +58,7 @@ function Table() {
   }
 
   return (
-    <div className="space-y-4" data-testid="tracker" data-ready={ready}>
+    <div className="space-y-4 max-md:pb-14" data-testid="tracker" data-ready={ready}>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn min-h-11" onClick={() => setBoardsOpen(true)} data-testid="boards-open"><FolderOpen className="size-4" aria-hidden /><span className="max-w-[40vw] truncate">{activeName}</span></button>
         <button type="button" className="btn min-h-11" onClick={() => setSettingsOpen(true)} data-testid="settings-open"><Settings className="size-4" aria-hidden />Settings</button>

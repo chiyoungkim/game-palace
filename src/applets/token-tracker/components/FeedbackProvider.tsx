@@ -6,7 +6,7 @@ import { Modal } from "./Modal";
 
 interface ToastItem { id: number; key: string | null; total: number; text: string; tone: "info" | "error" }
 export const MAX_TOASTS = 2;
-const LIFE_MS = 3200;
+const LIFE_MS = 2500;
 
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -52,9 +52,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={api}>
       <ConfirmContext.Provider value={confirm}>
         {children}
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[55] flex flex-col items-center gap-2 px-4 md:bottom-6 md:items-end md:pr-6" aria-live="polite" data-testid="toasts">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[55] flex flex-col items-center gap-2 px-4 md:bottom-6 md:items-end md:pr-6" aria-live="polite" data-testid="toasts">
           {toasts.map((t) => (
-            <div key={t.id} role="status" data-testid="toast" className={`pointer-events-auto max-w-[min(24rem,calc(100vw-2rem))] break-words rounded-2xl px-4 py-2 text-center text-sm font-medium shadow-lg ${t.tone === "error" ? "bg-danger text-white" : "bg-walnut text-white"}`}>{t.text}</div>
+            <button type="button" key={t.id} role="status" data-testid="toast" aria-label={`${t.text}. Tap to dismiss`} onClick={() => setToasts((l) => l.filter((x) => x.id !== t.id))}
+              className={`pointer-events-auto max-w-[min(24rem,calc(100vw-2rem))] truncate rounded-full px-3.5 py-1.5 text-center text-[13px] font-medium shadow-lg max-md:[&:not(:last-child)]:hidden md:whitespace-normal md:break-words md:rounded-2xl md:px-4 md:py-2 md:text-sm ${t.tone === "error" ? "bg-danger text-white" : "bg-walnut text-white"}`}>{t.text}</button>
           ))}
         </div>
         {ask && (

@@ -4,7 +4,7 @@ import { MoreHorizontal } from "lucide-react";
 import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import type { TokenGroup } from "../model/grouping";
 import type { CardSize } from "../model/types";
-import { CARD_PX, TokenFace } from "./TokenFace";
+import { CARD_PX, TokenFace, TokenOverlay } from "./TokenFace";
 
 interface Props {
   group: TokenGroup;
@@ -38,14 +38,15 @@ export const TokenCell = memo(function TokenCell({ group, size, selected, onTogg
       <div role="button" tabIndex={0} aria-label={label} onClick={click} onKeyDown={key} className="relative cursor-pointer select-none rounded-[10px] outline-offset-2 focus-visible:outline-2 focus-visible:outline-brand" style={{ width: boxW, height: boxH, touchAction: "manipulation" }}>
         {stack && <span aria-hidden className="absolute rounded-[10px] border-2 border-walnut/40 bg-card" style={{ width: w, height: h, left: "50%", top: "50%", transform: `translate(calc(-50% + 5px), calc(-50% - 5px)) rotate(${t.isTapped ? 90 : 0}deg)` }} />}
         <div className="absolute transition-[transform,opacity] duration-200" style={{ width: w, height: h, left: "50%", top: "50%", transform: `translate(-50%, -50%) rotate(${t.isTapped ? 90 : 0}deg)`, opacity: t.isTapped ? 0.6 : 1, filter: t.isTapped ? "saturate(0.6)" : undefined }}>
-          <TokenFace token={t} size={size} count={stack ? group.tokens.length : undefined} />
+          <TokenFace token={t} size={size} count={stack ? group.tokens.length : undefined} hideText={t.isTapped} />
         </div>
+        {t.isTapped && <TokenOverlay token={t} size={size} />}
       </div>
-      <div className="mt-1 flex items-center justify-between">
-        <button type="button" role="checkbox" aria-checked={selected} aria-label={`Select ${t.name}${stack ? ` stack of ${group.tokens.length}` : ""}`} onClick={() => onToggleSelect(ids)} className="grid size-11 place-items-center" data-testid="select">
+      <div className={`mt-1 flex items-center ${t.isTapped ? "justify-center gap-8" : "justify-between"}`}>
+        <button type="button" role="checkbox" aria-checked={selected} aria-label={`Select ${t.name}${stack ? " stack" : ""}`} title={`Select ${t.name}${stack ? " stack" : ""}`} onClick={() => onToggleSelect(ids)} className="flex size-11 items-center justify-start" data-testid="select">
           <span className={`grid size-6 place-items-center rounded-md border-2 text-xs font-black ${selected ? "border-brand bg-brand text-white" : "border-walnut/50 bg-card"}`}>{selected ? "✓" : ""}</span>
         </button>
-        <button type="button" onClick={() => onManage(t.id)} aria-label={`More for ${t.name}`} className="grid size-11 place-items-center rounded-full hover:bg-black/5" data-testid="manage"><MoreHorizontal className="size-5" /></button>
+        <button type="button" onClick={() => onManage(t.id)} aria-label={`More for ${t.name}`} className="flex size-11 items-center justify-end rounded-full pr-1 hover:bg-black/5" data-testid="manage"><MoreHorizontal className="size-5" /></button>
       </div>
     </div>
   );

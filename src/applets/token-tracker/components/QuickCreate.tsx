@@ -43,9 +43,9 @@ export function QuickCreate({ store }: { store: StoreApi<Tracker> }) {
         <button type="button" className="btn size-11 !p-0" aria-label="More" onClick={() => setQty(String(clampInt(q + 1, 1, 99, 1)))}>+</button>
         <button type="button" className="btn min-h-11 flex-1 sm:ml-auto sm:flex-none" onClick={() => setCustom(true)} data-testid="custom-token"><Sparkles className="size-4" />Custom token</button>
       </div>
-      <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible" data-testid="presets">
+      <div className="flex flex-wrap gap-1.5" data-testid="presets">
         {all.map((t) => (
-          <button key={t.id} type="button" disabled={full} onClick={() => quick(t)} className="btn min-h-11 shrink-0 !px-3 !text-[13px]" data-testid="preset">
+          <button key={t.id} type="button" disabled={full} onClick={() => quick(t)} className="btn min-h-11 !px-3 !text-[13px]" data-testid="preset">
             <Plus className="size-4" aria-hidden />{t.name}
           </button>
         ))}
