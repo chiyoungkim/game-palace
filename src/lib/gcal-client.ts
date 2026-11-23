@@ -9,6 +9,14 @@ export class GoogleGone extends Error {
 }
 export class GoogleAuthError extends Error {}
 
+/** A non-success answer from Google, with the HTTP status and Google's `reason` ("duplicate", "notFound", "rateLimitExceeded"...) kept for the sync log. */
+export class GoogleApiError extends Error {
+  constructor(public status: number, public reason: string | null, public method: string, public path: string, public detail: string) {
+    super(`Google Calendar ${method} ${path} failed (${status}${reason ? ` ${reason}` : ""}): ${detail}`);
+  }
+}
+export const isGoogleStatus = (e: unknown, ...codes: number[]) => e instanceof GoogleApiError && codes.includes(e.status);
+
 export interface ListPage {
   items: GEvent[];
   nextPageToken?: string;
@@ -41,14 +49,17 @@ export const getCalendarClient: ClientFactory = (refreshToken) => (factoryOverri
 
 const API = "https://www.googleapis.com/calendar/v3";
 
-async function errText(res: Response): Promise<string> {
+async function errInfo(res: Response): Promise<{ message: string; reason: string | null }> {
   try {
-    const j = (await res.json()) as { error?: { message?: string } | string; error_description?: string };
-    return (typeof j.error === "string" ? j.error_description ?? j.error : j.error?.message) ?? res.statusText;
+    const j = (await res.json()) as { error?: { message?: string; errors?: { reason?: string }[] } | string; error_description?: string };
+    if (typeof j.error === "string") return { message: j.error_description ?? j.error, reason: j.error };
+    return { message: j.error?.message ?? res.statusText, reason: j.error?.errors?.[0]?.reason ?? null };
   } catch {
-    return res.statusText;
+    return { message: res.statusText, reason: null };
   }
 }
+const errText = async (res: Response) => (await errInfo(res)).message;
+const RATE_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "backendError"]);
 
 /** Exchange a refresh token for a short-lived access token. */
 const netErr = (e: unknown) => new Error(`Couldn't reach Google (${e instanceof Error ? e.message : "network error"})`);
@@ -68,17 +79,37 @@ export async function refreshAccessToken(refreshToken: string): Promise<{ access
   return { accessToken: j.access_token, expiresAt: Date.now() + (j.expires_in - 60) * 1000 };
 }
 
+export interface HttpClientOptions {
+  fetchImpl?: typeof fetch;
+  /** tests pass a fixed token instead of the OAuth refresh */
+  getToken?: () => Promise<string>;
+  sleep?: (ms: number) => Promise<void>;
+}
+
 function realClient(refreshToken: string): CalendarClient {
+  return createHttpClient(refreshToken);
+}
+
+/** The real Google Calendar client over HTTP. Exported so tests can drive it with a fake `fetch`. */
+export function createHttpClient(refreshToken: string, opts: HttpClientOptions = {}): CalendarClient {
+  const f = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let cached: { accessToken: string; expiresAt: number } | null = null;
-  const token = async () => {
+  const token = opts.getToken ?? (async () => {
     if (!cached || cached.expiresAt < Date.now()) cached = await refreshAccessToken(refreshToken);
     return cached.accessToken;
-  };
+  });
   async function call(method: string, url: string, body?: unknown, ok: number[] = []): Promise<Response> {
-    const res = await fetch(url, { method, headers: { authorization: `Bearer ${await token()}`, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }).catch((e) => { throw netErr(e); });
-    if (res.ok || ok.includes(res.status)) return res;
-    if (res.status === 410 && method === "GET") throw new GoogleGone();
-    throw new Error(`Google Calendar ${method} ${new URL(url).pathname.replace(/^\/calendar\/v3/, "")} failed (${res.status}): ${await errText(res)}`);
+    for (let attempt = 0; ; attempt++) {
+      const res = await f(url, { method, headers: { authorization: `Bearer ${await token()}`, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }).catch((e) => { throw netErr(e); });
+      if (res.ok || ok.includes(res.status)) return res;
+      if (res.status === 410 && method === "GET") throw new GoogleGone();
+      const info = await errInfo(res);
+      // temporary trouble (rate limits, Google backend errors): wait and try again a couple of times before giving up
+      const temporary = res.status === 429 || res.status >= 500 || (res.status === 403 && !!info.reason && RATE_REASONS.has(info.reason));
+      if (temporary && attempt < 2) { await sleep(400 * 2 ** attempt); continue; }
+      throw new GoogleApiError(res.status, info.reason, method, new URL(url).pathname.replace(/^\/calendar\/v3/, ""), info.message);
+    }
   }
   const cal = (id: string) => `${API}/calendars/${encodeURIComponent(id)}`;
   return {
@@ -95,10 +126,30 @@ function realClient(refreshToken: string): CalendarClient {
       const q = new URLSearchParams({ timeMin: timeMin.toISOString(), timeMax: timeMax.toISOString(), maxResults: "250" });
       return ((await (await call("GET", `${cal(calendarId)}/events/${encodeURIComponent(eventId)}/instances?${q}`)).json()) as { items?: GEvent[] }).items ?? [];
     },
+    /**
+     * Insert with our own id. Google keeps ids of deleted events, so the insert can answer 409 (id exists, live or deleted):
+     * then update it in place (PUT), and if Google says that id is gone (404/410) bring it back with a PATCH status "confirmed",
+     * and as a last resort insert once more. Never creates a duplicate; never gives up just because the id was used before.
+     */
     async upsertEvent(calendarId, body) {
-      const res = await call("POST", `${cal(calendarId)}/events`, body, [409]);
+      const url = `${cal(calendarId)}/events`;
+      const one = `${url}/${encodeURIComponent(body.id)}`;
+      const confirmed: GEvent = { ...body, status: "confirmed" };
+      const res = await call("POST", url, confirmed, [409]);
       if (res.status !== 409) return (await res.json()) as GEvent;
-      return (await (await call("PUT", `${cal(calendarId)}/events/${encodeURIComponent(body.id)}`, body)).json()) as GEvent;
+      try {
+        return (await (await call("PUT", one, confirmed)).json()) as GEvent;
+      } catch (e) {
+        if (!isGoogleStatus(e, 404, 410)) throw e;
+      }
+      try {
+        const { id: _id, ...patch } = confirmed;
+        void _id;
+        return (await (await call("PATCH", one, patch)).json()) as GEvent;
+      } catch (e) {
+        if (!isGoogleStatus(e, 404, 410)) throw e;
+      }
+      return (await (await call("POST", url, confirmed)).json()) as GEvent;
     },
     async patchEvent(calendarId, eventId, patch) {
       return (await (await call("PATCH", `${cal(calendarId)}/events/${encodeURIComponent(eventId)}`, patch)).json()) as GEvent;

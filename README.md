@@ -192,6 +192,8 @@ Admins can connect a dedicated calendar called **Game Palace** in Google Calenda
 
 **What triggers a sync:** right after you change something in the app (best effort, in the background); Google's push notifications (only on the https address); when an admin opens the dashboard or calendar and the last sync is over 5 minutes old; **Sync now**; and the daily job, which also retries anything that failed. Failures show on the page, in **Settings > Errors**, and in your alerts.
 
+**If the page says "N calendar events could not be pushed"**, open the sync log: each failed item shows Google's status and reason (for example `409 duplicate`, `403 rateLimitExceeded`). Duplicate-id answers are now handled automatically (the existing event is updated, or brought back if it was deleted in Google), so a repeating message with events already in Google should stop after the next sync. Press **Sync now** once after updating.
+
 **Disconnect** (on the same page) revokes the app's access at Google and deletes the saved token. The calendar stays in Google; delete it there if you do not want it.
 
 ## Daily reminders (Vercel Cron)
@@ -222,6 +224,10 @@ Privacy: private stays count toward capacity but never show a name; addresses an
 - **Private notes (admins only):** on a person's page, "Private notes (only admins see this)" holds free-form notes and favorites (snacks, drinks, food). They show for admins on the stay page, the requests inbox and the dashboard ("Alex likes: LaCroix (lime), Takis"). Visitors never see them, not even on their own profile, and they are never in notifications, emails or calendar feeds. The older `notes` field on a person is treated the same way.
 - **Kitchen (admins only):** Meal plan, Recipes and Groceries. Type recipe ingredients one per line ("2 lb chicken thighs"). The week view suggests a headcount per day (you two plus approved guests). "Generate list" builds the shopping list from the plan, guest favorites, low kitchen supplies and your staples; regenerating keeps your own items and anything already checked.
 - **Expansions:** link an expansion to its base game ("This is an expansion of..." on the game form, or "Find expansions" on the Game library page). Expansions stack behind the base on the shelf. The BGG CSV import now brings expansions in by default. Migration 0006 is additive only.
+
+## Chores: "Do after…"
+
+In **Chores > All chores**, a chore or one checklist item can be set to "Do after…" another chore or item (search by name). On **This week**, while the earlier task is due or overdue and not done, the later one shows an amber note linking to it, and the earlier one shows "Do before: …"; when both are due the same day the earlier one is listed first. Nothing is blocked: ticking the later item anyway just shows a quiet "hasn't been done yet" line. The note disappears by itself once the earlier task is done, snoozed or skipped. A loop (A after B after A) is refused when you save. In bulk import a task can end with `(after: Clip claws)`; names are matched ignoring case, and anything that doesn't match is still imported, with a warning in the preview.
 
 ## Calendar feed (Google Calendar)
 
@@ -278,6 +284,8 @@ Game Palace can hand people and trips to Tally, the cost-splitting app (both app
 4. Tally can then ask the Game Palace who was at a stay or event. Those requests are signed (HMAC-SHA256, 5 minute window, replays refused) and return only names, emails, titles, dates and the place. Never notes, addresses or comments. A non-admin only ever sees trips they were part of; admins see all approved stays and confirmed events.
 
 The last 20 calls in either direction (status only, no contents) are listed on the Integrations page. Failures raise the usual error alert.
+
+When `TALLY_LINK_SECRET` is set (address: `TALLY_BASE_URL`, default `https://tally.chiyoung.kim`), a small **Game Palace | Tally** switcher appears in the navigation (visitors need Tally access), and **Split this in Tally** buttons appear on stays, events, scheduled polls, the grocery list, supplies and chore history entries that have a cost. They open Tally in a new tab with the occasion, date, amount (when known) and the people already filled in; Tally never saves anything by itself.
 
 ## Roadmap
 

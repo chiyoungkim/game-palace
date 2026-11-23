@@ -154,7 +154,7 @@ export const readTools = [
   readTool({
     name: "get_this_week_chores",
     title: "Chores due this week",
-    description: "Chores and guest cleaning tasks that are overdue, due today or due within 7 days, including each checklist item with its id, ticked state and GPP value. Use the ids with tick_chore_items.",
+    description: "Chores and guest cleaning tasks that are overdue, due today or due within 7 days, including each checklist item with its id, ticked state and GPP value. doAfter / doBefore list the do-this-first dependency notes (only while the earlier task is due or overdue and not done). Use the ids with tick_chore_items.",
     input: { filter: z.enum(["all", "overdue", "today", "week"]).default("all") },
     async run(a, ctx) {
       const data = await loadChores(ctx.now);
@@ -168,7 +168,14 @@ export const readTools = [
           kind: i.kind, id: i.id, title: i.title, area: i.area, dueDay: i.dueDay, group: i.group, overdueDays: i.overdueDays || undefined,
           assignee: i.assigneeId ? name.get(i.assigneeId) : undefined, category: i.category, minutes: i.minutes ?? undefined,
           gppWorth: i.worth ?? undefined, tag: i.tag ?? undefined,
-          checklist: i.checklist.map((c) => ({ id: c.id, text: c.text, ticked: i.doneIds.includes(c.id), gpp: i.itemValues[c.id] ?? undefined })),
+          // "do after" notes: shown only while the earlier task is due/overdue and not done
+          doAfter: i.dep.after.length ? i.dep.after.map((n) => `${n.title} first (${n.when})`) : undefined,
+          doBefore: i.dep.before.length ? i.dep.before.map((b) => b.label) : undefined,
+          checklist: i.checklist.map((c) => ({
+            id: c.id, text: c.text, ticked: i.doneIds.includes(c.id), gpp: i.itemValues[c.id] ?? undefined,
+            doAfter: i.dep.itemAfter[c.id]?.map((n) => `${n.title} first (${n.when})`),
+            doBefore: i.dep.itemBefore[c.id]?.map((b) => b.label),
+          })),
           // a guest cleaning task is for a guest stay; names typed for people without an account are guest-written
           guestWrittenText: i.guestName ? { guestNames: i.guestName } : undefined,
         })),

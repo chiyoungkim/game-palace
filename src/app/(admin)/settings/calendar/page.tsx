@@ -114,6 +114,7 @@ export default async function CalendarSyncPage({ searchParams }: { searchParams:
                     <span className="text-xs text-muted">{fmt(l.at, tz, "MMM d, h:mm a")}</span>
                     <span className={`rounded px-1.5 text-xs font-semibold uppercase ${l.ok ? "bg-muted/15 text-muted" : "bg-danger/10 text-danger"}`}>{l.direction === "pull" ? "from Google" : l.direction === "push" ? "to Google" : "system"}</span>
                     <span className="font-medium">{l.action}</span>
+                    {l.httpStatus && <span className="rounded bg-danger/10 px-1.5 text-xs font-semibold text-danger" data-testid="log-code">{l.httpStatus}{l.reason ? ` ${l.reason}` : ""}</span>}
                     {l.detail && <span className="basis-full text-xs text-muted">{l.detail}</span>}
                   </li>
                 ))}

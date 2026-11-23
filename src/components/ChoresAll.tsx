@@ -36,12 +36,14 @@ export interface ChoreFormValues {
   active: boolean;
   notes: string;
   checklist: ChecklistItem[];
+  /** "Do after…": itemId null = the whole chore; target = "<choreId>" or "<choreId>:<itemId>" */
+  deps: { itemId: string | null; target: string }[];
 }
 
 export const blankChore: ChoreFormValues = {
   title: "", description: "", area: "", roomId: null, category: "cleaning", assigneeUserId: null, scheduleType: "fixed", recurrence: "weekly",
   weekdays: [6], intervalCount: null, intervalUnit: "days", dayOfMonth: null, weekOfMonth: 1, monthOfYear: null, startDate: "", dueDate: "",
-  activeMonths: [], estimatedMinutes: null, points: null, pointsPerItem: null, avoidWhenGuests: false, active: true, notes: "", checklist: [],
+  activeMonths: [], estimatedMinutes: null, points: null, pointsPerItem: null, avoidWhenGuests: false, active: true, notes: "", checklist: [], deps: [],
 };
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -64,10 +66,50 @@ export interface FormOptions {
   areas: string[];
   rooms: { id: number; name: string; kind: "house" | "space"; floor: string | null }[];
   admins: { id: number; name: string }[];
+  /** every chore and checklist item that can be picked as "do after…" */
+  depTargets?: { value: string; label: string; choreId: number }[];
+}
+
+/** Search-and-pick list of chores/items; picking one calls onPick(target). */
+function DepPicker({ options, selfId, onPick, testid }: { options: FormOptions; selfId?: number; onPick: (target: string) => void; testid: string }) {
+  const [q, setQ] = useState("");
+  const all = (options.depTargets ?? []).filter((t) => t.choreId !== selfId);
+  const shown = all.filter((t) => t.label.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 50);
+  return (
+    <div className="space-y-1" data-testid={testid}>
+      <input className="input min-h-11" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chores and items…" aria-label="Search chores and items" data-testid="dep-search" />
+      <select className="input min-h-11" size={Math.min(6, Math.max(2, shown.length))} aria-label="Do after" data-testid="dep-select" onChange={(e) => { if (e.target.value) { onPick(e.target.value); setQ(""); e.target.value = ""; } }}>
+        {shown.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+      </select>
+    </div>
+  );
+}
+
+/** The chosen "do after" targets for one chore or item, each removable, plus the picker. */
+function DepList({ deps, itemId, options, selfId, onChange, label }: { deps: ChoreFormValues["deps"]; itemId: string | null; options: FormOptions; selfId?: number; onChange: (d: ChoreFormValues["deps"]) => void; label: string }) {
+  const [open, setOpen] = useState(false);
+  const mine = deps.filter((d) => d.itemId === itemId);
+  const nameOf = (t: string) => options.depTargets?.find((x) => x.value === t)?.label ?? t;
+  if (!options.depTargets || options.depTargets.length === 0) return null;
+  return (
+    <div className="space-y-1 text-sm" data-testid="dep-list">
+      {mine.map((d) => (
+        <p key={d.target} className="flex items-center gap-2 text-walnut" data-testid="dep-chip">
+          <span>Do after: <strong>{nameOf(d.target)}</strong></span>
+          <button type="button" className="btn btn-sm" onClick={() => onChange(deps.filter((x) => x !== d))} aria-label={`Remove do after ${nameOf(d.target)}`}>✕</button>
+        </p>
+      ))}
+      {open ? (
+        <DepPicker options={options} selfId={selfId} testid="dep-picker" onPick={(t) => { if (!deps.some((d) => d.itemId === itemId && d.target === t)) onChange([...deps, { itemId, target: t }]); setOpen(false); }} />
+      ) : (
+        <button type="button" className="btn btn-sm" onClick={() => setOpen(true)} data-testid="dep-add">{label}</button>
+      )}
+    </div>
+  );
 }
 
 /** Ordered checklist: add, paste many lines at once, reorder, delete, optional per-item space. "Apply to several spaces" when creating. */
-function ChecklistEditor({ items, onChange, spaces, perItem, inherited, total }: { items: ChecklistItem[]; onChange: (i: ChecklistItem[]) => void; spaces: { id: number; name: string }[]; perItem: boolean; inherited: number; total: number }) {
+function ChecklistEditor({ items, onChange, spaces, perItem, inherited, total, deps, onDeps, options, selfId }: { items: ChecklistItem[]; onChange: (i: ChecklistItem[]) => void; spaces: { id: number; name: string }[]; perItem: boolean; inherited: number; total: number; deps: ChoreFormValues["deps"]; onDeps: (d: ChoreFormValues["deps"]) => void; options: FormOptions; selfId?: number }) {
   const [draft, setDraft] = useState("");
   const [bulk, setBulk] = useState("");
   const setPoints = (id: string, raw: string) =>
@@ -122,7 +164,8 @@ function ChecklistEditor({ items, onChange, spaces, perItem, inherited, total }:
               )}
               <button type="button" className="btn btn-sm" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move item ${i + 1} up`}>↑</button>
               <button type="button" className="btn btn-sm" onClick={() => move(i, 1)} disabled={i === items.length - 1} aria-label={`Move item ${i + 1} down`}>↓</button>
-              <button type="button" className="btn btn-sm" onClick={() => onChange(items.filter((x) => x.id !== it.id))} aria-label={`Delete item ${i + 1}`}>✕</button>
+              <button type="button" className="btn btn-sm" onClick={() => { onChange(items.filter((x) => x.id !== it.id)); onDeps(deps.filter((d) => d.itemId !== it.id)); }} aria-label={`Delete item ${i + 1}`}>✕</button>
+              <div className="basis-full"><DepList deps={deps} itemId={it.id} options={options} selfId={selfId} onChange={onDeps} label="Do after…" /></div>
             </li>
           ))}
         </ol>
@@ -332,7 +375,15 @@ function ChoreForm({ values, options, cardId }: { values: ChoreFormValues; optio
         <p className="text-sm font-medium text-walnut" data-testid="chore-schedule-summary">{summary}</p>
       </fieldset>
 
-      <ChecklistEditor items={v.checklist} onChange={(items) => set("checklist", items)} spaces={options.rooms} perItem={perItem} inherited={inherited} total={total} />
+      {(options.depTargets?.length ?? 0) > 0 && (
+        <fieldset className="space-y-2 rounded-lg border border-line p-3" data-testid="chore-deps">
+          <legend className="label px-1">Do after… (optional)</legend>
+          <p className="text-xs text-muted">While the other task is due and not done, this one shows a note to do that first. Nothing is blocked.</p>
+          <DepList deps={v.deps} itemId={null} options={options} selfId={v.id} onChange={(d) => set("deps", d)} label="Do after…" />
+        </fieldset>
+      )}
+      <ChecklistEditor items={v.checklist} onChange={(items) => set("checklist", items)} spaces={options.rooms} perItem={perItem} inherited={inherited} total={total} deps={v.deps} onDeps={(d) => set("deps", d)} options={options} selfId={v.id} />
+      <input type="hidden" name="deps" value={JSON.stringify(v.deps)} />
 
       <Field label="Notes"><textarea name="notes" rows={2} className="input" value={v.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Filter size, where the supplies are…" /></Field>
       <input type="hidden" name="description" value={v.description} />

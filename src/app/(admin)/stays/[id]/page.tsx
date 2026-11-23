@@ -1,4 +1,6 @@
 import { requireAdminPage } from "@/lib/authz";
+import { SplitButton } from "@/components/SplitButton";
+import { stayLink } from "@/lib/integration/split-data";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
@@ -14,7 +16,7 @@ import { StayGuestsEditor } from "@/components/StayGuestsEditor";
 import { guestNamesOf, guestRowsOf, guestUserIds } from "@/lib/stay-guests";
 
 export default async function StayDetail({ params }: { params: Promise<{ id: string }> }) {
-  await requireAdminPage();
+  const me = await requireAdminPage();
   const { id } = await params;
   const stayId = Number(id);
   if (!Number.isInteger(stayId)) notFound();
@@ -63,7 +65,7 @@ export default async function StayDetail({ params }: { params: Promise<{ id: str
             <span>{fmtShort(stay.arriveAt, tz)} → {fmtShort(stay.departAt, tz)}</span>
           </span>
         }
-        actions={<LinkButton href={`/stays/${stay.id}/edit`}>Edit</LinkButton>}
+        actions={<span className="flex flex-wrap gap-2"><SplitButton href={stay.status === "approved" ? await stayLink(me, stay.id) : null} /><LinkButton href={`/stays/${stay.id}/edit`}>Edit</LinkButton></span>}
       />
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-3">

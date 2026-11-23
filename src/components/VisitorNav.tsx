@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { appletsFor } from "@/lib/applets/registry";
+import { AppSwitcher } from "./SplitButton";
 
 interface L { href: string; label: string; icon: string; exact?: boolean; dot?: boolean }
 const HOME: L = { href: "/welcome", label: "Home", icon: "🏠", exact: true };
@@ -25,7 +26,7 @@ function Dot() {
   return <span aria-label="open vote" data-testid="poll-dot" className="inline-block size-2 rounded-full bg-brand" />;
 }
 
-export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollDot = false, points = false, adminExtra }: { houseName: string; userName: string; unread: number; isAdmin: boolean; logout: () => Promise<void>; pollDot?: boolean; points?: boolean; adminExtra?: React.ReactNode }) {
+export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollDot = false, points = false, adminExtra, tallyUrl = null }: { tallyUrl?: string | null; houseName: string; userName: string; unread: number; isAdmin: boolean; logout: () => Promise<void>; pollDot?: boolean; points?: boolean; adminExtra?: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollD
       <header className="sticky top-0 z-40 bg-walnut text-[#f6ead4]">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2.5 min-[1400px]:max-w-6xl">
           <Link href="/welcome" className="font-display text-lg font-semibold">🎲 {houseName}</Link>
+          <AppSwitcher href={tallyUrl} className="hidden w-52 shrink-0 lg:grid" />
           <nav aria-label="Main" ref={bar} className="hidden flex-1 items-center justify-center gap-0.5 lg:flex">
             {[HOME, CAL, REQ, STAYS].map((l) => (
               <Link key={l.href} href={l.href} aria-current={active(l.href, l.exact) ? "page" : undefined} className={`rounded-lg px-2.5 py-1.5 text-sm font-medium ${active(l.href, l.exact) ? "bg-brand text-white" : "hover:bg-white/10"}`}>{l.label}</Link>
@@ -118,6 +120,7 @@ export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollD
           <div className="absolute inset-0 bg-black/30" />
           <div role="dialog" aria-label="More" className="absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-2xl bg-card p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 flex items-center justify-between px-1"><p className="text-xs text-muted">Signed in as {userName}</p><button type="button" className="text-sm text-muted" onClick={() => setOpen(false)} aria-label="Close menu">Close</button></div>
+            <AppSwitcher href={tallyUrl} tone="light" className="mb-3" />
             {groups.map((g) => (
               <section key={g.id} className="mb-3" aria-label={g.label}>
                 <h2 className="mb-1 flex items-center gap-1.5 px-1 text-xs font-semibold uppercase tracking-wide text-muted">{g.label}{g.dot && <Dot />}</h2>

@@ -180,6 +180,13 @@ export function extractPoints(task: string): { text: string; points: number | nu
   return { text: m[1].trim(), points: Math.min(MAX_ITEM_POINTS, Number(m[2] ?? m[3] ?? m[4])) };
 }
 
+/** Optional trailing "(after: Clip claws)": the task should be done after another chore or checklist item. */
+export function extractAfter(task: string): { text: string; after: string | null } {
+  const m = /^(.*?\S)\s*\(\s*after\s*:\s*([^()]+?)\s*\)\s*((?:\[[^\]]*\]|\|\s*\d.*)?)\s*\.?\s*$/i.exec(task.trim());
+  if (!m) return { text: task.trim(), after: null };
+  return { text: `${m[1]} ${m[3]}`.trim(), after: m[2].trim() };
+}
+
 /** Strips values off a list of tasks; `points` is keyed by lower-cased task text. */
 export function tasksWithPoints(tasks: string[]): { tasks: string[]; points: Record<string, number> } {
   const points: Record<string, number> = {};
@@ -198,6 +205,8 @@ export interface ImportRow {
   tasks: string[];
   /** GPP value per task (key = lower-cased task text), when the text gave one */
   points?: Record<string, number>;
+  /** "(after: …)" per task (key = lower-cased task text) */
+  after?: Record<string, string>;
   assignee?: string;
   minutes?: number;
   notes?: string;
@@ -321,11 +330,14 @@ export function parseChoreText(text: string, opts: ParseOptions = {}): ParseResu
     current = null;
   };
   const addRow = (schedule: ParsedSchedule, tasks: string[], line: number, assumed = false) => {
-    const split = tasksWithPoints(tasks.map((t) => t.trim().replace(/[.]+$/, "")));
+    const afterOf = tasks.map((t) => extractAfter(t.trim().replace(/[.]+$/, "")));
+    const split = tasksWithPoints(afterOf.map((a) => a.text));
     const clean = split.tasks.map(tidyTask).filter(Boolean);
     const points: Record<string, number> = {};
     for (const [k, v] of Object.entries(split.points)) points[tidyTask(k).toLowerCase()] = v;
-    if (clean.length) rows.push({ space, schedule, tasks: clean, points, line, assumed });
+    const after: Record<string, string> = {};
+    split.tasks.forEach((t, i) => { if (afterOf[i].after && tidyTask(t)) after[tidyTask(t).toLowerCase()] = afterOf[i].after as string; });
+    if (clean.length) rows.push({ space, schedule, tasks: clean, points, ...(Object.keys(after).length ? { after } : {}), line, assumed });
   };
   lines.forEach(({ raw, t, line }, i) => {
     const heading = /^#{1,4}\s*(.+?)\s*#*$/.exec(t);
@@ -407,6 +419,13 @@ export interface PlanOptions {
   /** spaces a "## Every room" heading expands into (ids of existing spaces) */
   everyRoomSpaceIds?: number[];
 }
+/** What an "(after: …)" pointed at: another proposed chore (by key) or an existing one; null = nothing matched. */
+export type AfterRef = { type: "proposed"; key: string; itemText?: string } | { type: "existing"; choreId: number; itemId?: string };
+export interface AfterSpec {
+  text: string;
+  ref: AfterRef | null;
+}
+
 export interface ProposedChore {
   /** stable across previews of the same text, used to apply row edits and un-ticks */
   key: string;
@@ -414,7 +433,9 @@ export interface ProposedChore {
   space: { id: number | null; name: string; isNew: boolean };
   schedule: ParsedSchedule;
   scheduleText: string;
-  checklist: { text: string; spaceId?: number | null; points?: number | null }[];
+  checklist: { text: string; spaceId?: number | null; points?: number | null; after?: AfterSpec }[];
+  /** "(after: …)" on a single-task chore */
+  after?: AfterSpec;
   /** value for a chore with no checklist (a single task) */
   points?: number | null;
   category: "cleaning" | "maintenance" | "yard" | "seasonal";
@@ -450,7 +471,7 @@ export function planImport(parsed: ParseResult, known: KnownSpace[], existing: K
   const findSpace = (name: string) => known.find((k) => spaceNorm(k.name) === spaceNorm(name) && k.kind !== "external");
   const everyIds = new Set(opts.everyRoomSpaceIds ?? known.filter((k) => k.kind === "space").map((k) => k.id));
   // group by space + schedule (rows with the same pair merge into one chore)
-  type G = { spaceRaw: string; every: boolean; schedule: ParsedSchedule; tasks: string[]; points: Record<string, number>; assignee?: string; minutes?: number; notes?: string; line: number; assumed: boolean };
+  type G = { spaceRaw: string; every: boolean; schedule: ParsedSchedule; tasks: string[]; points: Record<string, number>; after: Record<string, string>; assignee?: string; minutes?: number; notes?: string; line: number; assumed: boolean };
   const groups = new Map<string, G>();
   for (const r of parsed.rows) {
     const every = isEveryRoom(r.space);
@@ -460,8 +481,9 @@ export function planImport(parsed: ParseResult, known: KnownSpace[], existing: K
     if (g) {
       for (const t of r.tasks) if (!g.tasks.some((x) => x.toLowerCase() === t.toLowerCase())) g.tasks.push(t);
       for (const [k, v] of Object.entries(r.points ?? {})) g.points[k] ??= v;
+      for (const [k, v] of Object.entries(r.after ?? {})) g.after[k] ??= v;
       g.assignee ??= r.assignee; g.minutes ??= r.minutes; g.notes ??= r.notes; g.assumed = g.assumed && !!r.assumed;
-    } else groups.set(key, { spaceRaw, every, schedule: r.schedule, tasks: [...r.tasks], points: { ...(r.points ?? {}) }, assignee: r.assignee, minutes: r.minutes, notes: r.notes, line: r.line, assumed: !!r.assumed });
+    } else groups.set(key, { spaceRaw, every, schedule: r.schedule, tasks: [...r.tasks], points: { ...(r.points ?? {}) }, after: { ...(r.after ?? {}) }, assignee: r.assignee, minutes: r.minutes, notes: r.notes, line: r.line, assumed: !!r.assumed });
   }
   const chores: ProposedChore[] = [];
   const newSpaces = new Map<string, string>();
@@ -475,12 +497,13 @@ export function planImport(parsed: ParseResult, known: KnownSpace[], existing: K
     const category = guessCategory(g.tasks, g.schedule);
     const prefix = g.every || !g.spaceRaw ? (g.every ? "Every room" : "") : spaceInfo.name;
     const pts = (t: string) => g.points[t.toLowerCase()] ?? null;
-    const make = (title: string, items: { text: string; spaceId?: number | null; points?: number | null }[], points: number | null = null): ProposedChore => {
+    const aft = (t: string): { after?: AfterSpec } => (g.after[t.toLowerCase()] ? { after: { text: g.after[t.toLowerCase()], ref: null } } : {});
+    const make = (title: string, items: { text: string; spaceId?: number | null; points?: number | null; after?: AfterSpec }[], points: number | null = null, after?: AfterSpec): ProposedChore => {
       const dupe = existing.find((c) => (c.roomId ?? null) === spaceInfo.id && !spaceInfo.isNew && c.title.trim().toLowerCase() === title.toLowerCase());
       const have = new Set((dupe?.checklist ?? []).map((i) => i.text.trim().toLowerCase()));
       return {
         key: `${n++}:${spaceNorm(spaceInfo.name)}:${title.toLowerCase()}`,
-        title, space: spaceInfo, schedule: g.schedule, scheduleText: scheduleText(g.schedule), checklist: items, ...(points != null ? { points } : {}), category, assignee: g.assignee, minutes: g.minutes, notes: g.notes,
+        title, space: spaceInfo, schedule: g.schedule, scheduleText: scheduleText(g.schedule), checklist: items, ...(points != null ? { points } : {}), ...(after ? { after } : {}), category, assignee: g.assignee, minutes: g.minutes, notes: g.notes,
         duplicate: dupe ? { choreId: dupe.id, missing: items.filter((i) => !have.has(i.text.trim().toLowerCase())).map((i) => i.text) } : null,
         line: g.line,
         frequencyAssumed: g.assumed,
@@ -496,15 +519,47 @@ export function planImport(parsed: ParseResult, known: KnownSpace[], existing: K
       // one checklist item per chosen space for each task (house-wide chore)
       const targets = known.filter((k) => k.kind === "space" && everyIds.has(k.id));
       if (targets.length === 0) { warnings.push({ line: g.line, text: g.tasks.join(", "), reason: "\"Every room\" needs at least one space to expand into" }); continue; }
-      const items = g.tasks.flatMap((t) => targets.map((s) => ({ text: `${t} (${s.name})`, spaceId: s.id, points: pts(t) })));
+      const items = g.tasks.flatMap((t) => targets.map((s) => ({ text: `${t} (${s.name})`, spaceId: s.id, points: pts(t), ...aft(t) })));
       push(make(`Every room — ${label} clean`, items));
     } else if (g.tasks.length === 1 || opts.onePerTask) {
-      for (const t of g.tasks) push(make(prefix ? `${prefix} — ${t}` : t, [], pts(t)));
+      for (const t of g.tasks) push(make(prefix ? `${prefix} — ${t}` : t, [], pts(t), aft(t).after));
     } else {
-      push(make(`${prefix || "Whole house"} — ${label} clean`, g.tasks.map((t) => ({ text: t, points: pts(t) }))));
+      push(make(`${prefix || "Whole house"} — ${label} clean`, g.tasks.map((t) => ({ text: t, points: pts(t), ...aft(t) }))));
     }
   }
+  resolveAfters(chores, existing, warnings);
   return { chores, newSpaces: [...newSpaces.values()], warnings };
+}
+
+const lc = (s: string) => s.trim().toLowerCase();
+/** A chore matches "Clip claws" by its whole title or by the part after the space prefix ("Pets — Clip claws"). */
+const titleMatches = (title: string, q: string) => lc(title) === q || lc(title.split(" — ").pop() ?? "") === q;
+
+/**
+ * Resolve each "(after: …)" to a chore or checklist item: case-insensitive, chores before items, proposed chores before existing.
+ * What matches nothing stays on the task (it is NOT dropped) and gets a preview warning.
+ */
+function resolveAfters(chores: ProposedChore[], existing: KnownChore[], warnings: ImportWarning[]) {
+  const find = (text: string, self: ProposedChore): AfterRef | null => {
+    const q = lc(text);
+    const others = chores.filter((c) => c !== self);
+    const ch = others.find((c) => titleMatches(c.title, q));
+    if (ch) return { type: "proposed", key: ch.key };
+    const ex = existing.find((c) => titleMatches(c.title, q));
+    if (ex) return { type: "existing", choreId: ex.id };
+    for (const c of others) { const it = c.checklist.find((i) => lc(i.text) === q); if (it) return { type: "proposed", key: c.key, itemText: it.text }; }
+    for (const c of existing) { const it = c.checklist.find((i) => lc(i.text) === q); if (it) return { type: "existing", choreId: c.id, itemId: it.id }; }
+    return null;
+  };
+  for (const c of chores) {
+    const specs: { spec: AfterSpec; what: string }[] = [];
+    if (c.after) specs.push({ spec: c.after, what: c.title });
+    for (const i of c.checklist) if (i.after) specs.push({ spec: i.after, what: i.text });
+    for (const { spec, what } of specs) {
+      spec.ref = find(spec.text, c);
+      if (!spec.ref) warnings.push({ line: c.line, text: what, reason: `"(after: ${spec.text})" matches no chore or checklist item, so "${what}" will be added without it` });
+    }
+  }
 }
 
 /** Guess a space type (for the icon) from its name. */

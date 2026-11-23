@@ -10,6 +10,7 @@ import { ensureSettings } from "@/lib/data";
 import { isOptedIn } from "@/lib/gpp-data";
 import { unreadCount } from "@/lib/inbox";
 import { loadOpenPolls } from "@/lib/polls-data";
+import { tallyVisibleFor } from "@/lib/integration/split-link";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,7 @@ export default async function VisitorLayout({ children }: { children: React.Reac
     <>
       {previewing && <PreviewBanner name={previewing.name} />}
       {adminHere && <GuestViewBar people={people} />}
-      <VisitorNav houseName={settings.houseName} userName={user.name} unread={unread} isAdmin={adminHere} logout={logout} pollDot={pollDot} points={await isOptedIn(user.id)} adminExtra={adminHere ? <PreviewPicker people={people} className="flex-wrap" /> : undefined} />
+      <VisitorNav houseName={settings.houseName} userName={user.name} unread={unread} isAdmin={adminHere} logout={logout} pollDot={pollDot} tallyUrl={tallyVisibleFor(user)} points={await isOptedIn(user.id)} adminExtra={adminHere ? <PreviewPicker people={people} className="flex-wrap" /> : undefined} />
       <main className="mx-auto w-full max-w-5xl px-4 min-[1400px]:max-w-6xl pb-28 pt-5 lg:pb-10">
         {devLoginEnabled() && <div className="mb-4"><DevBanner /></div>}
         {previewing ? (

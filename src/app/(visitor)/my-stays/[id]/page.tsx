@@ -8,6 +8,8 @@ import { GoingLine, RsvpButtons } from "@/components/Rsvp";
 import { ChangeForm, CommentThread } from "@/components/StayParts";
 import { Badge, Section } from "@/components/ui";
 import { requireUserPage } from "@/lib/authz";
+import { SplitButton } from "@/components/SplitButton";
+import { stayLink } from "@/lib/integration/split-data";
 import { fmtRange, fmtShort } from "@/lib/format";
 import { loadRequestForm, loadStayDetail } from "@/lib/portal-data";
 import { toInputValue } from "@/lib/time";
@@ -38,6 +40,7 @@ export default async function StayPage({ params, searchParams }: { params: Promi
           {s.declined && <Badge tone="declined">declined</Badge>}
           <Badge tone={s.visibility}>{s.visibility === "public" ? "visible to friends" : "hosts only"}</Badge>
         </div>
+        {s.status === "approved" && !s.cancelled && <div className="mt-2"><SplitButton href={await stayLink(user, s.id)} /></div>}
       </div>
 
       {form ? (

@@ -12,6 +12,8 @@ export interface SessionUser {
   email: string | null;
   role: Role;
   avatarUrl: string | null;
+  /** may use the Tally link (switcher and "Split this in Tally" buttons) */
+  tallyAccess: boolean;
 }
 
 /**
@@ -30,7 +32,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const row = (await db.select().from(schema.users).where(eq(schema.users.id, session.uid)))[0];
   const user = effectiveAccount(row, adminEmailsFromEnv());
   if (!user) return null;
-  return { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl };
+  return { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, tallyAccess: !!row?.tallyAccess };
 });
 
 /**
@@ -51,7 +53,7 @@ export const getPreview = cache(async (): Promise<SessionUser | null> => {
   const db = await getDb();
   const row = (await db.select().from(schema.users).where(eq(schema.users.id, claim.pv)))[0];
   const user = effectiveAccount(row, adminEmailsFromEnv());
-  return user ? { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl } : null;
+  return user ? { id: user.id, name: user.name, email: user.email, role: user.role, avatarUrl: user.avatarUrl, tallyAccess: !!row?.tallyAccess } : null;
 });
 
 /** Previewing is strictly read-only: every mutation refuses while a valid preview is active. */

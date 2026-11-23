@@ -1,4 +1,6 @@
 import { requireAdminPage } from "@/lib/authz";
+import { SplitButton } from "@/components/SplitButton";
+import { adminOnlyLink, todayKey } from "@/lib/integration/split-data";
 import { adjustSupply, deleteLinen, deleteSupply, saveLinen, saveSupply, setLinenStatus } from "@/app/actions/house";
 import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import { Badge, Empty, Field, Hidden, PageHeader, Section } from "@/components/ui";
@@ -8,7 +10,7 @@ import { isLow, loadHouse } from "@/lib/data";
 const NEXT = { clean: "in_use", in_use: "dirty", dirty: "clean" } as const;
 
 export default async function SuppliesPage({ searchParams }: { searchParams: Promise<{ edit?: string }> }) {
-  await requireAdminPage();
+  const me = await requireAdminPage();
   const sp = await searchParams;
   const house = await loadHouse();
   const db = await getDb();
@@ -37,6 +39,7 @@ export default async function SuppliesPage({ searchParams }: { searchParams: Pro
                         <span className="min-w-14 text-center font-semibold tabular-nums">{s.quantity}<span className="ml-1 text-xs font-normal text-muted">{s.unit}</span></span>
                         <form action={adjustSupply}><Hidden name="id" value={s.id} /><Hidden name="delta" value={1} /><button className="btn size-10 !p-0 text-lg" aria-label={`Increase ${s.name}`}>+</button></form>
                         <a href={`/supplies?edit=${s.id}`} className="btn btn-sm ml-1">Edit</a>
+                        <SplitButton href={adminOnlyLink(me, "restock", s.id, `Restock: ${s.name}`, todayKey(house.settings.timezone))} label="Split restock" />
                       </div>
                     </li>
                   ))}

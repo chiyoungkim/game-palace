@@ -6,6 +6,8 @@ import { KitchenTabs } from "@/components/KitchenTabs";
 import { Check, Hidden, PageHeader, Section } from "@/components/ui";
 import { getDb, schema } from "@/db";
 import { requireAdminPage } from "@/lib/authz";
+import { SplitButton } from "@/components/SplitButton";
+import { groceryLink } from "@/lib/integration/split-data";
 import { ensureSettings } from "@/lib/data";
 import { groceryText } from "@/lib/groceries";
 import { AISLES, formatIngredient } from "@/lib/ingredients";
@@ -16,7 +18,7 @@ import Link from "next/link";
 export const metadata = { title: "Groceries · Game Palace" };
 
 export default async function GroceriesPage({ searchParams }: { searchParams: Promise<{ week?: string }> }) {
-  await requireAdminPage();
+  const me = await requireAdminPage();
   const sp = await searchParams;
   const s = await ensureSettings();
   const thisWeek = currentWeekStart(new Date(), s.timezone);
@@ -52,6 +54,7 @@ export default async function GroceriesPage({ searchParams }: { searchParams: Pr
       <Section title={`Shopping list${items.length ? ` (${items.length - checkedCount} to get)` : ""}`} actions={items.length > 0 ? (
         <div className="flex gap-2">
           <CopyText text={text} />
+          <SplitButton href={await groceryLink(me, weekStart)} />
           {checkedCount > 0 && <form action={clearCheckedGroceries}><Hidden name="weekStart" value={weekStart} /><button className="btn btn-sm" data-testid="clear-checked">Clear checked</button></form>}
         </div>
       ) : undefined}>

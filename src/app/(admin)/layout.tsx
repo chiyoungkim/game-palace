@@ -10,6 +10,7 @@ import { pendingRequestCount, unreadCount } from "@/lib/inbox";
 import { fmtShort } from "@/lib/format";
 import { adminHref } from "@/lib/notif-view";
 import { loadNotifications } from "@/lib/portal-data";
+import { tallyVisibleFor } from "@/lib/integration/split-link";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <>
       {previewing && <PreviewBanner name={previewing.name} />}
-      <Nav houseName={settings.houseName} logout={logout} userName={user.name} pending={pending} unread={unread} recent={recent} />
+      <Nav houseName={settings.houseName} logout={logout} userName={user.name} pending={pending} unread={unread} recent={recent} tallyUrl={tallyVisibleFor(user)} />
       <main className="w-full px-4 py-5 md:ml-60 md:w-auto md:px-8 md:py-8 lg:px-10">
         <div>
           {devLoginEnabled() && <div className="mb-4"><DevBanner /></div>}

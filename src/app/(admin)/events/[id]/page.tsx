@@ -6,6 +6,8 @@ import { Badge, Field, Hidden, PageHeader, Section } from "@/components/ui";
 import { getDb, schema } from "@/db";
 import { eq } from "drizzle-orm";
 import { requireAdminPage } from "@/lib/authz";
+import { SplitButton } from "@/components/SplitButton";
+import { eventLink } from "@/lib/integration/split-data";
 import { ensureSettings } from "@/lib/data";
 import { fmtRange } from "@/lib/format";
 import { loadEventWithOverrides, toOverride, toSeries } from "@/lib/occurrences";
@@ -14,7 +16,7 @@ import { toInputValue } from "@/lib/time";
 import { EventRsvps } from "@/components/EventRsvps";
 
 export default async function EventDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ o?: string }> }) {
-  await requireAdminPage();
+  const me = await requireAdminPage();
   const { id } = await params;
   const sp = await searchParams;
   const { event, overrides } = await loadEventWithOverrides(Number(id));
@@ -41,6 +43,7 @@ export default async function EventDetail({ params, searchParams }: { params: Pr
             ) : (
               <form action={setEventStatus}><Hidden name="id" value={event.id} /><input type="hidden" name="status" value="confirmed" /><button className="btn btn-sm">Reinstate</button></form>
             )}
+            <SplitButton href={event.status === "confirmed" ? await eventLink(me, event.id, event.startAt) : null} />
             <Link href="/events" className="btn btn-sm">Back to events</Link>
           </div>
         </Section>
@@ -86,6 +89,7 @@ export default async function EventDetail({ params, searchParams }: { params: Pr
             )}
             <Link href={`/events?edit=${event.id}`} className="btn btn-sm">Edit whole series</Link>
             <form action={cancelSeries}><Hidden name="id" value={event.id} /><ConfirmButton message="Cancel the series from the next occurrence on? Past occurrences stay.">Cancel series</ConfirmButton></form>
+            <SplitButton href={!cancelled && event.status === "confirmed" ? await eventLink(me, event.id, occ.originalStart) : null} />
           </div>
         </Section>
         <Section title="Edit this occurrence">

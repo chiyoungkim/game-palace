@@ -5,6 +5,8 @@ import { ActionForm, ConfirmButton, Submit } from "@/components/client";
 import { PollComments, PollHeader, PollOptions, optionTitle } from "@/components/PollParts";
 import { Hidden, PageHeader, Section } from "@/components/ui";
 import { requireAdminPage } from "@/lib/authz";
+import { SplitButton } from "@/components/SplitButton";
+import { pollLink } from "@/lib/integration/split-data";
 import { loadPoll } from "@/lib/polls-data";
 
 export const metadata = { title: "Poll · Game Palace" };
@@ -23,7 +25,7 @@ export default async function PollPage({ params }: { params: Promise<{ id: strin
         <div className="space-y-4">
           <PollHeader poll={poll} />
           <PollOptions poll={poll} />
-          {poll.resultEventId && <p className="text-sm"><Link className="link" href={`/events/${poll.resultEventId}`}>Open the event this created →</Link></p>}
+          {poll.resultEventId && <p className="flex flex-wrap items-center gap-3 text-sm"><Link className="link" href={`/events/${poll.resultEventId}`}>Open the event this created →</Link>{poll.status === "scheduled" && <SplitButton href={await pollLink(me, poll)} />}</p>}
           <PollComments poll={poll} />
         </div>
         <div className="space-y-4">

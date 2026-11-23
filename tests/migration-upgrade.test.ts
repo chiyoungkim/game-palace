@@ -702,7 +702,48 @@ describe("Applets migration (0020) on a populated database", () => {
   }, 60000);
 });
 
-describe("migrations 0002-0020 are additive", () => {
+describe("Chore dependencies + sync-log migration (0021) on a populated database", () => {
+  it("keeps every row, adds nullable sync-log columns and an empty chore_dependencies table that cascades with its chores", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(21) }); // production as of 0020
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role, notes, tally_access) values ('Admin', 'a@example.com', 'admin', 'keep me', true), ('Vis', null, 'visitor', null, false);
+      insert into stays (guest_id, arrive_at, depart_at, status) values (2, now(), now() + interval '2 days', 'approved');
+      insert into chores (title, schedule_type, due_date, checklist) values ('Clip claws', 'one_off', '2026-12-01', '[]'), ('Vacuum', 'one_off', '2026-12-01', '[{"id":"v1","text":"Rug"}]');
+      insert into chore_completions (chore_id, note) values (1, 'done by hand');
+      insert into calendar_sync_log (direction, action, item_key, detail, ok) values ('push', 'insert', 'chore:1', 'Google Calendar POST failed (409): duplicate', false);
+      insert into applet_data (applet_id, user_id, key, value, size_bytes) values ('token-tracker', 2, 'board', '{}', 2);
+    `);
+    expect((await client.query("select to_regclass('public.chore_dependencies') as t")).rows[0]).toEqual({ t: null });
+    await migrate(db, { migrationsFolder: migrationsFolder() });
+    for (const t of ["settings", "stays", "chores", "chore_completions", "calendar_sync_log", "applet_data"]) expect((await client.query(`select * from ${t}`)).rows).toHaveLength(t === "chores" ? 2 : 1);
+    expect((await client.query<{ name: string; notes: string | null }>("select name, notes from users order by id")).rows).toEqual([{ name: "Admin", notes: "keep me" }, { name: "Vis", notes: null }]);
+    expect((await client.query<{ s: number | null; r: string | null; e: string }>("select http_status as s, reason as r, detail as e from calendar_sync_log")).rows).toEqual([{ s: null, r: null, e: "Google Calendar POST failed (409): duplicate" }]);
+    expect((await client.query("select * from chore_dependencies")).rows).toHaveLength(0);
+    await client.exec(`
+      insert into chore_dependencies (chore_id, item_id, depends_on_chore_id, depends_on_item_id) values (2, 'v1', 1, null);
+      insert into calendar_sync_log (direction, action, item_key, ok, http_status, reason) values ('push', 'insert', 'chore:2', false, 409, 'duplicate');
+    `);
+    expect((await client.query("select * from chore_dependencies")).rows).toHaveLength(1);
+    await client.exec("delete from chores where id = 1"); // deleting the earlier chore removes the link, not the later chore
+    expect((await client.query("select * from chore_dependencies")).rows).toHaveLength(0);
+    expect((await client.query("select * from chores")).rows).toHaveLength(1);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0021 are additive", () => {
+  it("0021 only creates one table, its keys and indexes, and adds nullable columns", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0021_chore_dependencies_sync_log.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
+    expect(stmts.every((x) => /^(CREATE TABLE "chore_dependencies"|ALTER TABLE "calendar_sync_log" ADD COLUMN "(http_status|reason)" (integer|text);|ALTER TABLE "chore_dependencies" ADD CONSTRAINT|CREATE INDEX "chore_dependencies_)/.test(x))).toBe(true);
+  });
   it("0020 only creates the applet_data table, its foreign key and its index", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0020_applet_data.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -755,7 +796,7 @@ describe("migrations 0002-0020 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql", "0019_tally_integration.sql", "0020_applet_data.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql", "0019_tally_integration.sql", "0020_applet_data.sql", "0021_chore_dependencies_sync_log.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

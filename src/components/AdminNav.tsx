@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AdminBell, type BellItem } from "./AdminBell";
 import { appletsFor } from "@/lib/applets/registry";
+import { AppSwitcher } from "./SplitButton";
 
 type Badge = "pending" | "unread";
 interface NavLink { href: string; label: string; icon: string; badge?: Badge; also?: string[]; exact?: boolean }
@@ -42,7 +43,7 @@ export const BOTTOM_LINKS: NavLink[] = [{ href: "/settings", label: "Settings", 
 
 const STORE = "gp-nav-groups";
 
-export function Nav({ houseName, logout, userName, pending = 0, unread = 0, recent = [] }: { houseName: string; logout: () => Promise<void>; userName?: string; pending?: number; unread?: number; recent?: BellItem[] }) {
+export function Nav({ houseName, logout, userName, pending = 0, unread = 0, recent = [], tallyUrl = null }: { houseName: string; logout: () => Promise<void>; userName?: string; pending?: number; unread?: number; recent?: BellItem[]; tallyUrl?: string | null }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [prevPath, setPrevPath] = useState(pathname);
@@ -82,6 +83,7 @@ export function Nav({ houseName, logout, userName, pending = 0, unread = 0, rece
   );
   const list = (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
+      <AppSwitcher href={tallyUrl} className="mb-2 md:hidden" />
       <div role="group" aria-label="View" className="mb-2 grid grid-cols-2 rounded-lg border border-white/25 p-0.5 text-center text-xs font-semibold" data-testid="view-switch">
         <span aria-current="true" className="rounded-md bg-white/20 py-1.5 text-white">Admin</span>
         <Link href="/welcome" className="rounded-md py-1.5 text-[#e9dcc7] hover:bg-white/10" data-testid="to-guest-view">Guest view</Link>
@@ -132,6 +134,7 @@ export function Nav({ houseName, logout, userName, pending = 0, unread = 0, rece
           <Link href="/" className="block font-display text-xl font-semibold text-[#f6ead4]">🎲 {houseName}</Link>
           <AdminBell unread={unread} items={recent} variant="popover" />
         </div>
+        <AppSwitcher href={tallyUrl} className="mb-3" />
         <div className="flex-1 overflow-y-auto">{list}</div>
         {userName && <p className="mb-2 mt-2 truncate px-1 text-xs text-[#cdbb9c]">Signed in as {userName}</p>}
         <form action={logout}>

@@ -464,6 +464,23 @@ export const chores = pgTable("chores", {
   checklist: jsonb("checklist").$type<{ id: string; text: string; spaceId?: number | null; points?: number }[]>().notNull().default([]),
 });
 
+/**
+ * "Do after…": a chore (itemId null) or one of its checklist items should be done after another chore (dependsOnItemId null)
+ * or one of that chore's items. Item ids live in the chores.checklist jsonb, so they are plain text here.
+ */
+export const choreDependencies = pgTable(
+  "chore_dependencies",
+  {
+    id: serial("id").primaryKey(),
+    choreId: integer("chore_id").notNull().references(() => chores.id, { onDelete: "cascade" }),
+    itemId: text("item_id"),
+    dependsOnChoreId: integer("depends_on_chore_id").notNull().references(() => chores.id, { onDelete: "cascade" }),
+    dependsOnItemId: text("depends_on_item_id"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("chore_dependencies_chore_idx").on(t.choreId), index("chore_dependencies_on_idx").on(t.dependsOnChoreId)],
+);
+
 /** Which checklist items were ticked for ONE occurrence (occurrenceKey = its due date), so the next occurrence starts clean. */
 export const choreChecklistProgress = pgTable(
   "chore_checklist_progress",
@@ -759,6 +776,9 @@ export const calendarSyncLog = pgTable("calendar_sync_log", {
   itemKey: text("item_key"),
   detail: text("detail"),
   ok: boolean("ok").notNull().default(true),
+  /** for failures from Google: the HTTP status and Google's reason ("duplicate", "notFound", "rateLimitExceeded") */
+  httpStatus: integer("http_status"),
+  reason: text("reason"),
 });
 
 /* ---------------- Claude connector (MCP) ---------------- */

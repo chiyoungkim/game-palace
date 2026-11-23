@@ -155,9 +155,19 @@ export async function listTrips(email: string | null, from: string | null, to: s
 /** One trip, with the same visibility rule. null = not found or not allowed (indistinguishable on purpose). */
 export async function getTrip(kind: string, id: string, email: string | null): Promise<Trip | null> {
   const house = await loadHouse();
-  const tz = house.settings.timezone;
   const who = resolveRequester(house, email);
-  if (!who) return null;
+  return who ? tripFor(house, who, kind, id) : null;
+}
+
+/** Same as getTrip, for a signed-in person (by id: people without an email can use the "Split this in Tally" buttons too). */
+export async function getTripForUser(userId: number, kind: string, id: string): Promise<Trip | null> {
+  const house = await loadHouse();
+  const who = house.users.find((u) => u.id === userId && !u.disabled);
+  return who ? tripFor(house, who, kind, id) : null;
+}
+
+async function tripFor(house: HouseData, who: UserRow, kind: string, id: string): Promise<Trip | null> {
+  const tz = house.settings.timezone;
   if (kind === "stay") {
     if (!/^\d{1,9}$/.test(id)) return null;
     const s = house.stays.find((x) => x.id === Number(id));

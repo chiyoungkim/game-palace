@@ -1,14 +1,17 @@
 import Link from "next/link";
 import { createSpacesFromAreas, deleteChore, deleteChoreCompletion, toggleChoreItem, unsnoozeChore } from "@/app/actions/chores";
 import { ConfirmButton } from "@/components/client";
+import { depTarget } from "@/lib/chore-deps";
 import { ChoresAll, type ChoreCardItem, type ChoreFormValues } from "@/components/ChoresAll";
 import { Initial, TodoRow } from "@/components/TodoRow";
 import { Empty, Hidden, PageHeader, Section } from "@/components/ui";
 import { requireAdminPage } from "@/lib/authz";
+import { SplitButton } from "@/components/SplitButton";
+import { adminOnlyLink } from "@/lib/integration/split-data";
 import { coveredRoomIds } from "@/lib/chore-checklist";
 import { describeSchedule, fmtKey } from "@/lib/chores";
 import { loadChores, type TodoGroup, type TodoItem } from "@/lib/chores-data";
-import { fmt } from "@/lib/time";
+import { dayKey, fmt } from "@/lib/time";
 import { TickingAs } from "@/components/CreditSelect";
 import { PointsForms } from "@/components/PointsForms";
 import { reassignCredit } from "@/app/actions/gpp";
@@ -152,6 +155,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
             scheduleType: c.scheduleType, recurrence: c.recurrence ?? "weekly", weekdays: c.weekdays, intervalCount: c.intervalCount, intervalUnit: c.intervalUnit ?? "days",
             dayOfMonth: c.dayOfMonth, weekOfMonth: c.weekOfMonth, monthOfYear: c.monthOfYear, startDate: c.startDate ?? "", dueDate: c.dueDate ?? "", activeMonths: c.activeMonths,
             estimatedMinutes: c.estimatedMinutes, points: c.points, pointsPerItem: c.pointsPerItem, avoidWhenGuests: c.avoidWhenGuests, active: c.active, notes: c.notes ?? "", checklist: c.checklist,
+            deps: data.deps.filter((d) => d.choreId === c.id).map((d) => ({ itemId: d.itemId, target: depTarget(d) })),
           };
           const next = !c.active ? "inactive" : s.due.state === "done" ? "done" : s.due.dueDay ? `${s.due.state === "overdue" ? "overdue since" : "next"} ${fmtKey(s.due.dueDay)}` : "";
           const assignee = nameOf(c.assigneeUserId);
@@ -189,7 +193,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                 </form>
               </div>
             )}
-            <ChoresAll items={items} options={{ pointsMode: data.settings.pointsMode === "per_chore" ? "per_chore" : "per_item", defaultPoints: data.settings.defaultPoints, areas: [], rooms: data.rooms.filter((r) => r.kind !== "external").map((r) => ({ id: r.id, name: r.name, kind: r.kind as "house" | "space", floor: r.floor })), admins: data.admins.map((a) => ({ id: a.id, name: a.name })) }} />
+            <ChoresAll items={items} options={{ pointsMode: data.settings.pointsMode === "per_chore" ? "per_chore" : "per_item", defaultPoints: data.settings.defaultPoints, areas: [], rooms: data.rooms.filter((r) => r.kind !== "external").map((r) => ({ id: r.id, name: r.name, kind: r.kind as "house" | "space", floor: r.floor })), admins: data.admins.map((a) => ({ id: a.id, name: a.name })), depTargets: data.chores.flatMap((c) => [{ value: String(c.id), label: c.title, choreId: c.id }, ...c.checklist.map((i) => ({ value: `${c.id}:${i.id}`, label: `${c.title} › ${i.text}`, choreId: c.id }))]) }} />
           </>
         );
       })()}
@@ -289,6 +293,7 @@ export default async function ChoresPage({ searchParams }: { searchParams: Promi
                             </details>
                           )}
                           {!r.skipped && <CreditForm type="chore_completion" id={r.id} current={r.creditedUserId} people={gppPeople} />}
+                          {!r.skipped && r.cost != null && Number(r.cost) > 0 && <div className="mt-1"><SplitButton href={adminOnlyLink(me, "chore", r.id, ch?.title ?? "Chore", dayKey(r.doneAt, data.tz), Number(r.cost))} /></div>}
                         </div>
                         <form action={deleteChoreCompletion}><Hidden name="id" value={r.id} /><ConfirmButton message="Remove this entry?" className="btn btn-sm">Remove</ConfirmButton></form>
                       </li>

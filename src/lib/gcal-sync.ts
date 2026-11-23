@@ -7,7 +7,7 @@ import { dueDaysWithin } from "./chores";
 import { decryptString, encryptString, parseKey } from "./crypto";
 import { ensureSettings, stayPlace } from "./data";
 import { errorMessage, errorStack, reportError } from "./errors";
-import { GoogleAuthError, GoogleGone, getCalendarClient, type CalendarClient } from "./gcal-client";
+import { GoogleApiError, GoogleAuthError, GoogleGone, getCalendarClient, isGoogleStatus, type CalendarClient } from "./gcal-client";
 import {
   allDayPayload, awayNote, classifyImportTitle, eventPayload, footerFor, fromGoogle, hashPayload, identityOf, keyFor, mapRecurrence, payloadRange,
   timedPayload, toGoogleBody, type DesiredItem, type GEvent, type ItemType,
@@ -40,10 +40,13 @@ export async function getConnection(): Promise<ConnectionRow | null> {
   return (await db.select().from(schema.calendarConnections).limit(1))[0] ?? null;
 }
 
-export async function syncLog(direction: "push" | "pull" | "system", action: string, itemKey: string | null, detail: string | null, ok = true) {
+/** Status and reason of a Google failure, for the log (null for anything that wasn't an answer from Google). */
+export const googleErrorInfo = (e: unknown): { httpStatus: number | null; reason: string | null } => (e instanceof GoogleApiError ? { httpStatus: e.status, reason: e.reason } : { httpStatus: null, reason: null });
+
+export async function syncLog(direction: "push" | "pull" | "system", action: string, itemKey: string | null, detail: string | null, ok = true, err?: unknown) {
   try {
     const db = await getDb();
-    await db.insert(schema.calendarSyncLog).values({ direction, action, itemKey, detail: detail ? detail.slice(0, 400) : null, ok });
+    await db.insert(schema.calendarSyncLog).values({ direction, action, itemKey, detail: detail ? detail.slice(0, 400) : null, ok, ...(err ? googleErrorInfo(err) : {}) });
   } catch {
     /* logging never breaks a sync */
   }
@@ -179,7 +182,7 @@ function parseItemKey(key: string): { type: ItemType; id: number; occurrence: st
   return m ? { type: m[1] as ItemType, id: Number(m[2]), occurrence: m[3] ?? "" } : null;
 }
 
-const isNotFound = (e: unknown) => /\((404|410)\)/.test(errorMessage(e));
+const isNotFound = (e: unknown) => isGoogleStatus(e, 404, 410) || /\((404|410)\b/.test(errorMessage(e));
 
 /* ------------------------------------------------------------------ pull (Google -> app) */
 
@@ -235,7 +238,7 @@ export async function pullChanges(ctx: Ctx): Promise<PullResult> {
       else if (r === "conflict") res.conflicts++;
     } catch (e) {
       res.failed++;
-      await syncLog("pull", "error", g.id, errorMessage(e), false);
+      await syncLog("pull", "error", g.id, errorMessage(e), false, e);
       await reportError({ source: "sync", message: `Google Calendar pull failed for one event: ${errorMessage(e)}`, stack: errorStack(e), route: "gcal pull" }, ctx.now);
     }
   }
@@ -483,6 +486,7 @@ export async function pushChanges(ctx: Ctx, maxOps = MAX_OPS): Promise<PushResul
       },
     });
   }
+  const failures = new Map<string, number>();
   const batch = ops.slice(0, maxOps);
   res.remaining = ops.length - batch.length;
   for (let i = 0; i < batch.length; i += 5) {
@@ -492,13 +496,16 @@ export async function pushChanges(ctx: Ctx, maxOps = MAX_OPS): Promise<PushResul
       const s = settled[j];
       if (s.status === "rejected") {
         res.failed++;
-        await syncLog("push", "error", chunk[j].key, errorMessage(s.reason), false);
+        const gi = googleErrorInfo(s.reason);
+        const label = gi.httpStatus ? `${gi.httpStatus}${gi.reason ? ` ${gi.reason}` : ""}` : "other";
+        failures.set(label, (failures.get(label) ?? 0) + 1);
+        await syncLog("push", "error", chunk[j].key, errorMessage(s.reason), false, s.reason);
         if (s.reason instanceof GoogleAuthError) throw s.reason;
       }
     }
   }
   if (res.created + res.updated + res.deleted > 0) await syncLog("push", "pushed", null, `${res.created} added, ${res.updated} updated, ${res.deleted} removed${res.remaining ? `, ${res.remaining} more waiting` : ""}`);
-  if (res.failed > 0) throw new Error(`${res.failed} calendar event${res.failed === 1 ? "" : "s"} could not be pushed to Google (see the sync log)`);
+  if (res.failed > 0) throw new Error(`${res.failed} calendar event${res.failed === 1 ? "" : "s"} could not be pushed to Google (${[...failures].map(([k, n]) => `${k} x${n}`).join(", ")}; see the sync log)`);
   return res;
 }
 

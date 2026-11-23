@@ -1,7 +1,7 @@
 "use server";
 
 import { calendarTouched } from "@/lib/gcal-sync";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
@@ -12,6 +12,7 @@ import { checkbox, formObject, idField, localDate, optInt, optStr, parseForm, re
 import { autoCompleteOccurrence, lastTick, reopenAutoCompleted } from "@/lib/chore-auto";
 import { copyChecklist, normalizeChecklist, newItemId, withRoomItems } from "@/lib/chore-checklist";
 import { guessSpaceType, mergeChecklist, parseChoreText, planImport, type ImportWarning, type ParseOptions, type PlanOptions, type ProposedChore } from "@/lib/chore-import";
+import { findCycle, parseDepTarget, type Dep } from "@/lib/chore-deps";
 import { dayKey, parseLocalInput, shiftDayKey } from "@/lib/time";
 import { donePoints, tickPoints } from "@/lib/gpp";
 import { atomically } from "@/lib/db-atomic";
@@ -59,10 +60,51 @@ const choreForm = z.object({
   active: checkbox,
   notes: optStr,
   checklist: optStr,
+  deps: optStr,
   applyMode: z.enum(["", "one", "each"]).default(""),
   spaceIds: intList(1, 1_000_000),
   repeat: checkbox,
 });
+
+/**
+ * Parse the posted "Do after…" picks ([{itemId, target}]) for the chore being saved and refuse anything unknown, self-referencing or looping.
+ * `choreId` is null for a new chore; `items` are the chore's checklist item ids as they will be saved.
+ */
+async function resolveDeps(raw: string, choreId: number | null, itemIds: string[], items: { id: string; text: string }[], title: string): Promise<{ deps: { itemId: string | null; dependsOnChoreId: number; dependsOnItemId: string | null }[] } | { error: string }> {
+  const list = safeJson(raw);
+  if (!Array.isArray(list)) return { deps: [] };
+  const db = await getDb();
+  const all = await db.select({ id: schema.chores.id, title: schema.chores.title, checklist: schema.chores.checklist }).from(schema.chores);
+  const byId = new Map(all.map((c) => [c.id, c]));
+  const mine = new Set(itemIds);
+  const out: { itemId: string | null; dependsOnChoreId: number; dependsOnItemId: string | null }[] = [];
+  for (const r of list as { itemId?: unknown; target?: unknown }[]) {
+    const t = typeof r?.target === "string" ? parseDepTarget(r.target) : null;
+    const itemId = typeof r?.itemId === "string" ? r.itemId : null;
+    if (!t) continue;
+    if (itemId && !mine.has(itemId)) continue; // that item was deleted in this edit
+    const target = byId.get(t.dependsOnChoreId);
+    if (!target) return { error: "One of the \"Do after\" choices no longer exists. Remove it and try again." };
+    if (choreId != null && t.dependsOnChoreId === choreId) return { error: "A chore cannot be done after itself or its own items." };
+    if (t.dependsOnItemId && !target.checklist.some((i) => i.id === t.dependsOnItemId)) return { error: `"${target.title}" no longer has that checklist item.` };
+    if (!out.some((o) => o.itemId === itemId && o.dependsOnChoreId === t.dependsOnChoreId && o.dependsOnItemId === t.dependsOnItemId)) out.push({ itemId, dependsOnChoreId: t.dependsOnChoreId, dependsOnItemId: t.dependsOnItemId });
+  }
+  // everyone else's saved dependencies, plus these
+  const SELF = choreId ?? -1;
+  const existing = (await db.select().from(schema.choreDependencies)).filter((e) => e.choreId !== SELF);
+  const deps: Dep[] = [...existing.map((e) => ({ choreId: e.choreId, itemId: e.itemId, dependsOnChoreId: e.dependsOnChoreId, dependsOnItemId: e.dependsOnItemId })), ...out.map((o) => ({ choreId: SELF, ...o }))];
+  const loop = findCycle(deps, (id) => (id === SELF ? [...mine] : (byId.get(id)?.checklist.map((i) => i.id) ?? [])));
+  if (loop) {
+    const name = (n: string) => {
+      const [k, c, i] = n.split(":");
+      const ch = Number(c) === SELF ? title : (byId.get(Number(c))?.title ?? "a chore");
+      const it = k === "I" ? (Number(c) === SELF ? items : (byId.get(Number(c))?.checklist ?? [])).find((x) => x.id === i)?.text : null;
+      return it ? `${ch} › ${it}` : ch;
+    };
+    return { error: `That would make a loop: ${name(loop)} would end up waiting on itself. Remove one of the "Do after" links.` };
+  }
+  return { deps: out };
+}
 
 export async function saveChore(_prev: ActionState, fd: FormData): Promise<ActionState> {
   await requireAdmin();
@@ -141,15 +183,31 @@ export async function saveChore(_prev: ActionState, fd: FormData): Promise<Actio
     v.roomId = null;
     v.checklist = withRoomItems(v.checklist, picked, d.repeat);
   }
+  // "Do after…": validate the picks and refuse loops before anything is written
+  let newDeps: { itemId: string | null; dependsOnChoreId: number; dependsOnItemId: string | null }[] | null = null;
+  if (d.deps != null) {
+    const r = await resolveDeps(d.deps, d.id ?? null, v.checklist.map((i) => i.id), v.checklist.map((i) => ({ id: i.id, text: i.text })), v.title);
+    if ("error" in r) return { error: r.error };
+    newDeps = r.deps;
+  }
+  const saveDeps = async (choreId: number, itemsKept: Set<string>, chorLevelOnly = false) => {
+    if (!newDeps) return;
+    await db.delete(schema.choreDependencies).where(eq(schema.choreDependencies.choreId, choreId));
+    const rows = newDeps.filter((x) => (x.itemId == null || (!chorLevelOnly && itemsKept.has(x.itemId)))).map((x) => ({ choreId, itemId: chorLevelOnly ? null : x.itemId, dependsOnChoreId: x.dependsOnChoreId, dependsOnItemId: x.dependsOnItemId }));
+    if (rows.length) await db.insert(schema.choreDependencies).values(rows);
+  };
   if (d.id) {
     await db.update(schema.chores).set(v).where(eq(schema.chores.id, d.id));
+    await saveDeps(d.id, new Set(v.checklist.map((i) => i.id)));
   } else if (picked.length > 1 && d.applyMode === "each") {
-    await db.insert(schema.chores).values(picked.map((p) => ({ ...v, roomId: p.id, title: `${p.name} — ${v.title}`, checklist: copyChecklist(v.checklist, null) })));
+    const made = await db.insert(schema.chores).values(picked.map((p) => ({ ...v, roomId: p.id, title: `${p.name} — ${v.title}`, checklist: copyChecklist(v.checklist, null) }))).returning({ id: schema.chores.id });
+    for (const m of made) await saveDeps(m.id, new Set(), true);
     await calendarTouched("chores");
     refresh();
     return { ok: true, message: `${picked.length} chores created.` };
   } else {
-    await db.insert(schema.chores).values(v);
+    const [row] = await db.insert(schema.chores).values(v).returning({ id: schema.chores.id });
+    await saveDeps(row.id, new Set(v.checklist.map((i) => i.id)));
   }
   await calendarTouched("chores");
   refresh();
@@ -431,6 +489,7 @@ export async function commitChoreImport(text: string, rawInput: unknown): Promis
     const current = existingChores.find((c) => c.id === m.choreId)!;
     return { id: m.choreId, checklist: mergeChecklist(current.checklist, m.items, (i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}), ...(i.points != null ? { points: i.points } : {}) })) };
   });
+  const builtItems = new Map(creates.map((c) => [c.p.key, c.p.checklist.map((i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}), ...(i.points != null ? { points: i.points } : {}) }))]));
   const needsStart = (r: ProposedChore["schedule"]) => r.recurrence === "every_n_weeks" || r.recurrence === "every_n_months";
   try {
     await atomically(db, (d) => [
@@ -456,7 +515,7 @@ export async function commitChoreImport(text: string, rawInput: unknown): Promis
                 estimatedMinutes: p.minutes ?? null,
                 avoidWhenGuests: avoid,
                 notes: p.notes ?? null,
-                checklist: p.checklist.map((i) => ({ id: newItemId(), text: i.text, ...(i.spaceId ? { spaceId: i.spaceId } : {}), ...(i.points != null ? { points: i.points } : {}) })),
+                checklist: builtItems.get(p.key) ?? [],
                 points: p.checklist.length === 0 ? p.points ?? null : null,
               })),
             ),
@@ -467,10 +526,61 @@ export async function commitChoreImport(text: string, rawInput: unknown): Promis
   } catch (e) {
     return { error: `Nothing was imported: ${e instanceof Error ? e.message : "database error"}` };
   }
+  // "(after: …)" links, now that the new chores have ids
+  let linked = 0, loops = 0;
+  if (creates.some((c) => c.p.after || c.p.checklist.some((i) => i.after))) {
+    const r = await linkImportedDeps(creates, builtItems);
+    linked = r.linked; loops = r.loops;
+  }
   await calendarTouched("chores");
   refresh();
-  const parts = [`Created ${creates.length} chore${creates.length === 1 ? "" : "s"}`, spaceRows.length ? `${spaceRows.length} new space${spaceRows.length === 1 ? "" : "s"}` : null, mergeUpdates.length ? `merged into ${mergeUpdates.length} existing` : null, skipped ? `skipped ${skipped} duplicate${skipped === 1 ? "" : "s"}` : null].filter(Boolean);
+  const parts = [`Created ${creates.length} chore${creates.length === 1 ? "" : "s"}`, spaceRows.length ? `${spaceRows.length} new space${spaceRows.length === 1 ? "" : "s"}` : null, mergeUpdates.length ? `merged into ${mergeUpdates.length} existing` : null, skipped ? `skipped ${skipped} duplicate${skipped === 1 ? "" : "s"}` : null, linked ? `${linked} "do after" link${linked === 1 ? "" : "s"}` : null, loops ? `ignored ${loops} "after" link${loops === 1 ? "" : "s"} that would loop` : null].filter(Boolean);
   return { ok: true, message: parts.join(", ") + "." };
+}
+
+/** Create the dependency rows for imported "(after: …)" tasks. A link that would make a loop is skipped and counted. */
+async function linkImportedDeps(
+  creates: { p: ProposedChore; title: string }[],
+  builtItems: Map<string, { id: string; text: string }[]>,
+): Promise<{ linked: number; loops: number }> {
+  const db = await getDb();
+  const all = await db.select({ id: schema.chores.id, title: schema.chores.title, roomId: schema.chores.roomId, checklist: schema.chores.checklist }).from(schema.chores).orderBy(desc(schema.chores.id));
+  const idOfKey = new Map<string, number>();
+  for (const c of creates) {
+    const found = all.find((r) => r.title.toLowerCase() === c.title.toLowerCase() && (c.p.space.isNew ? true : (r.roomId ?? null) === c.p.space.id));
+    if (found) idOfKey.set(c.p.key, found.id);
+  }
+  const itemsOf = new Map(all.map((c) => [c.id, c.checklist]));
+  const target = (ref: NonNullable<ProposedChore["after"]>["ref"]): { dependsOnChoreId: number; dependsOnItemId: string | null } | null => {
+    if (!ref) return null;
+    if (ref.type === "existing") return { dependsOnChoreId: ref.choreId, dependsOnItemId: ref.itemId ?? null };
+    const id = idOfKey.get(ref.key);
+    if (!id) return null; // the target row was skipped (duplicate / un-ticked)
+    if (!ref.itemText) return { dependsOnChoreId: id, dependsOnItemId: null };
+    const item = (itemsOf.get(id) ?? []).find((i) => i.text.toLowerCase() === ref.itemText!.toLowerCase());
+    return item ? { dependsOnChoreId: id, dependsOnItemId: item.id } : null;
+  };
+  const have = await db.select().from(schema.choreDependencies);
+  const deps: Dep[] = have.map((e) => ({ choreId: e.choreId, itemId: e.itemId, dependsOnChoreId: e.dependsOnChoreId, dependsOnItemId: e.dependsOnItemId }));
+  const rows: Dep[] = [];
+  let loops = 0;
+  for (const c of creates) {
+    const id = idOfKey.get(c.p.key);
+    if (!id) continue;
+    const wanted: { itemId: string | null; spec: NonNullable<ProposedChore["after"]> }[] = [];
+    if (c.p.after) wanted.push({ itemId: null, spec: c.p.after });
+    const built = builtItems.get(c.p.key) ?? [];
+    c.p.checklist.forEach((it, i) => { if (it.after && built[i]) wanted.push({ itemId: built[i].id, spec: it.after }); });
+    for (const w of wanted) {
+      const t = target(w.spec.ref);
+      if (!t || t.dependsOnChoreId === id) continue;
+      const next: Dep = { choreId: id, itemId: w.itemId, ...t };
+      if (findCycle([...deps, ...rows, next], (x) => (itemsOf.get(x) ?? []).map((i) => i.id))) { loops++; continue; }
+      rows.push(next);
+    }
+  }
+  if (rows.length) await db.insert(schema.choreDependencies).values(rows.map((r) => ({ choreId: r.choreId, itemId: r.itemId, dependsOnChoreId: r.dependsOnChoreId, dependsOnItemId: r.dependsOnItemId })));
+  return { linked: rows.length, loops };
 }
 
 /** Editable turnover / pre-arrival / bathroom checklists. Empty = built-in default. */

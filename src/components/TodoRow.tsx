@@ -10,6 +10,26 @@ import { ConfirmButton } from "@/components/client";
 import { Hidden } from "@/components/ui";
 import { fmtKey } from "@/lib/chores";
 import type { TodoItem } from "@/lib/chores-data";
+import type { BeforeNote, DepNote } from "@/lib/chore-deps";
+
+/** Amber "do this first" note; once the later task was ticked anyway it turns into a quiet, informational line. */
+function AfterNotes({ notes, quiet }: { notes: DepNote[]; quiet: boolean }) {
+  if (notes.length === 0) return null;
+  return (
+    <>
+      {notes.map((n) => quiet ? (
+        <p key={`${n.choreId}:${n.itemId ?? ""}`} className="mt-0.5 text-xs text-muted" data-testid="dep-quiet">{n.title} hasn&apos;t been done yet</p>
+      ) : (
+        <p key={`${n.choreId}:${n.itemId ?? ""}`} className="mt-1 inline-block rounded bg-amber/20 px-1.5 py-0.5 text-xs font-medium text-walnut" data-testid="dep-after">
+          <span aria-hidden>⚠</span> <a href={n.href} className="underline underline-offset-2">{n.title}</a> first ({n.when})
+        </p>
+      ))}
+    </>
+  );
+}
+function BeforeNotes({ notes }: { notes: BeforeNote[] }) {
+  return <>{notes.map((b) => <p key={`${b.choreId}:${b.itemId ?? ""}`} className="mt-0.5 text-xs text-muted" data-testid="dep-before">Do before: {b.label}</p>)}</>;
+}
 
 export function Initial({ name }: { name: string | null }) {
   return (
@@ -51,7 +71,7 @@ export function TodoRow({ item, assignee, compact = false, people = [], meId = 0
   const doneCount = item.doneIds.filter((d) => item.checklist.some((c) => c.id === d)).length;
   const meta = [fmtKey(item.dueDay), item.area, item.minutes ? `${item.minutes} min` : null, assignee ? `for ${assignee}` : null].filter(Boolean).join(" · ");
   return (
-    <li className="py-3" data-testid="todo-row" data-kind={item.kind}>
+    <li className="py-3" id={item.kind === "chore" ? `chore-${item.id}` : undefined} data-testid="todo-row" data-kind={item.kind}>
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3">
         <span className="relative"><Ring done={doneCount} total={total} /></span>
         <div className="min-w-0">
@@ -65,6 +85,8 @@ export function TodoRow({ item, assignee, compact = false, people = [], meId = 0
           </div>
           <p className="text-xs text-muted">{meta}{total > 0 ? ` · ${doneCount}/${total}` : ""}{item.worth != null && item.kind === "chore" ? <span data-testid="chore-worth"> · {item.worth} GPP</span> : null}</p>
           {total > 0 && <div className="mt-1 h-1 w-full max-w-xs overflow-hidden rounded-full bg-line" aria-hidden><div className="h-full rounded-full bg-brand" style={{ width: `${(doneCount / total) * 100}%` }} /></div>}
+          <AfterNotes notes={item.dep.after} quiet={doneCount > 0} />
+          <BeforeNotes notes={item.dep.before} />
           {item.conflict && (
             <p className="mt-1 text-xs text-walnut">
               {item.conflict.suggestedDay ? `Guests are staying on ${fmtKey(item.dueDay)}. Next free day: ${fmtKey(item.conflict.suggestedDay)}.` : "Guests are staying, and no free day in the next 60 days."}
@@ -138,6 +160,10 @@ export function TodoRow({ item, assignee, compact = false, people = [], meId = 0
                       {ticked && item.doneBy[c.id] && <span className="grid size-5 shrink-0 place-items-center rounded-full bg-brand/20 text-[10px] font-semibold text-brand" title="Ticked by" data-testid="ticked-by">{item.doneBy[c.id]}</span>}
                     </button>
                   </TickForm>
+                  <div className="pl-1">
+                    <AfterNotes notes={item.dep.itemAfter[c.id] ?? []} quiet={ticked} />
+                    <BeforeNotes notes={item.dep.itemBefore[c.id] ?? []} />
+                  </div>
                 </li>
               );
             })}

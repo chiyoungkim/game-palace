@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { GoingLine, RsvpButtons } from "@/components/Rsvp";
 import { requireUserPage } from "@/lib/authz";
+import { SplitButton } from "@/components/SplitButton";
+import { eventLink } from "@/lib/integration/split-data";
 import { ensureSettings } from "@/lib/data";
 import { fmtRange } from "@/lib/format";
 import { loadGuestEvent } from "@/lib/portal-data";
@@ -29,7 +31,10 @@ export default async function VisitorEventPage({ params, searchParams }: { param
         <RsvpButtons ev={ev} />
         <GoingLine ev={ev} />
       </div>
-      <Link className="btn btn-primary" href={`/request?event=${encodeURIComponent(`${ev.eventId}@${ev.occ}`)}&arrive=${ev.startAt.toISOString().slice(0, 10)}`}>Stay for this</Link>
+      <div className="flex flex-wrap gap-2">
+        <Link className="btn btn-primary" href={`/request?event=${encodeURIComponent(`${ev.eventId}@${ev.occ}`)}&arrive=${ev.startAt.toISOString().slice(0, 10)}`}>Stay for this</Link>
+        <SplitButton href={await eventLink(user, ev.eventId, new Date(ev.occ))} className="btn" />
+      </div>
     </div>
   );
 }

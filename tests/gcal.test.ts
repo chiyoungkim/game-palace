@@ -37,6 +37,7 @@ class FakeGoogle implements CalendarClient {
   revoked = false;
   stopped: string[] = [];
   failUpsert = false;
+  failWith: Error | null = null;
   instances: Record<string, GEvent[]> = {};
   private touch(id: string) { this.v++; this.log.push({ v: this.v, id }); }
   private stamp(e: GEvent) { e.updated = this.clock.toISOString(); }
@@ -53,6 +54,7 @@ class FakeGoogle implements CalendarClient {
   async listInstances(_c: string, id: string) { return structuredClone(this.instances[id] ?? []); }
   async upsertEvent(_c: string, body: GEvent) {
     this.calls.upsert++;
+    if (this.failWith) throw this.failWith;
     if (this.failUpsert) throw new Error("Google Calendar POST /events failed (500): backend error");
     const e = structuredClone(body);
     this.stamp(e);
@@ -439,6 +441,29 @@ describe("Google Calendar sync (real DB, mocked Google)", () => {
     expect(retry).toEqual({ ok: true });
     expect((await conn()).lastSyncOk).toBe(true);
     expect((await db.select().from(schema.calendarOutbox)).filter((o) => o.status === "pending")).toHaveLength(0);
+  });
+
+  it("a Google error is logged with its status code and reason, summarised in the error, and no link is saved for the failed item", async () => {
+    const { GoogleApiError } = await import("@/lib/gcal-client");
+    await db.insert(schema.hostAvailability).values({ kind: "away", startAt: new Date("2027-01-10T14:00:00Z"), endAt: new Date("2027-01-11T14:00:00Z"), note: "Brand new" });
+    const linksBefore = (await db.select().from(schema.calendarEventLinks)).length;
+    g.failWith = new GoogleApiError(409, "duplicate", "POST", "/calendars/cal-1/events", "The requested identifier already exists.");
+    const r = await run("log-test");
+    expect(r.ok).toBe(false);
+    const rows = (await logs()).filter((l) => l.httpStatus === 409);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]).toMatchObject({ ok: false, reason: "duplicate", direction: "push" });
+    expect(rows[0].detail).toContain("409");
+    expect((await conn()).lastError).toMatch(/could not be pushed to Google \(409 duplicate/);
+    expect((await db.select().from(schema.calendarEventLinks)).length).toBe(linksBefore); // nothing recorded as synced
+    // once Google accepts it, the next reconcile sends it once and a further one sends nothing
+    g.failWith = null;
+    expect((await run("recover")).ok).toBe(true);
+    const after = { ...g.calls };
+    expect((await run("again")).ok).toBe(true);
+    expect(g.calls.upsert).toBe(after.upsert);
+    expect(g.calls.patch).toBe(after.patch);
+    expect(g.calls.delete).toBe(after.delete);
   });
 
   it("the throttle: dashboard loads only sync when the last sync is more than 5 minutes old", async () => {
