@@ -35,6 +35,8 @@ export const GROUPS: NavGroup[] = [
     { href: "/kitchen", label: "Kitchen", icon: "🍳" },
     { href: "/supplies", label: "Supplies", icon: "📦" },
     { href: "/house-guide", label: "House guide", icon: "📖" },
+    { href: "/brain", label: "Brain", icon: "🧠" },
+    { href: "/ask", label: "Ask the house", icon: "💬" },
   ] },
   { id: "games", label: "Games", links: [{ href: "/library", label: "Game library", icon: "🎲" }] },
   { id: "tools", label: "Tools", links: [{ href: "/tools", label: "All tools", icon: "🧰", exact: true }, ...appletsFor("admin").map((a) => ({ href: a.route, label: a.name, icon: a.icon }))] },

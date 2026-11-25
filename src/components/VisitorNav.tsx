@@ -12,11 +12,11 @@ const CAL: L = { href: "/welcome/calendar", label: "Calendar", icon: "🗓" };
 const REQ: L = { href: "/request", label: "Request", icon: "➕" };
 const STAYS: L = { href: "/my-stays", label: "My stays", icon: "🛏" };
 
-function groupsFor(pollDot: boolean, points: boolean, admin: boolean): { id: string; label: string; links: L[]; dot?: boolean }[] {
+function groupsFor(pollDot: boolean, points: boolean, admin: boolean, ask: boolean): { id: string; label: string; links: L[]; dot?: boolean }[] {
   return [
     { id: "events", label: "Events & polls", dot: pollDot, links: [{ href: "/welcome/events", label: "Events", icon: "🎉" }, { href: "/welcome/polls", label: "Polls", icon: "🗳", dot: pollDot }] },
     { id: "games", label: "Games", links: [{ href: "/shelf", label: "Game library", icon: "🎲" }, { href: "/shelf#requests", label: "My game requests", icon: "📨" }] },
-    { id: "house", label: "The house", links: [{ href: "/guide", label: "House guide", icon: "📖" }] },
+    { id: "house", label: "The house", links: [{ href: "/guide", label: "House guide", icon: "📖" }, ...(ask ? [{ href: "/ask", label: "Ask the house", icon: "💬" }] : [])] },
     { id: "tools", label: "Tools", links: [{ href: "/tools", label: "All tools", icon: "🧰", exact: true }, ...appletsFor(admin ? "admin" : "visitor").map((a) => ({ href: a.route, label: a.name, icon: a.icon }))] },
     { id: "me", label: "Me", links: [{ href: "/profile", label: "Profile", icon: "🙂" }, { href: "/welcome/notifications", label: "Notifications", icon: "🔔" }, ...(points ? [{ href: "/profile#points", label: "Game Palace Points", icon: "⭐" }] : [])] },
   ];
@@ -26,7 +26,7 @@ function Dot() {
   return <span aria-label="open vote" data-testid="poll-dot" className="inline-block size-2 rounded-full bg-brand" />;
 }
 
-export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollDot = false, points = false, adminExtra, tallyUrl = null }: { tallyUrl?: string | null; houseName: string; userName: string; unread: number; isAdmin: boolean; logout: () => Promise<void>; pollDot?: boolean; points?: boolean; adminExtra?: React.ReactNode }) {
+export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollDot = false, points = false, ask = false, adminExtra, tallyUrl = null }: { ask?: boolean; tallyUrl?: string | null; houseName: string; userName: string; unread: number; isAdmin: boolean; logout: () => Promise<void>; pollDot?: boolean; points?: boolean; adminExtra?: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
@@ -45,7 +45,7 @@ export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollD
     return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onDown); };
   }, []);
   const active = (href: string, exact?: boolean) => { const h = href.split("#")[0]; return exact ? pathname === h : pathname === h || pathname.startsWith(h + "/"); };
-  const groups = groupsFor(pollDot, points, isAdmin);
+  const groups = groupsFor(pollDot, points, isAdmin, ask);
   const moreActive = groups.some((g) => g.links.some((l) => active(l.href, l.exact)));
   return (
     <>
@@ -91,6 +91,9 @@ export function VisitorNav({ houseName, userName, unread, isAdmin, logout, pollD
           </div>
         </div>
       </header>
+      {ask && !pathname.startsWith("/ask") && (
+        <Link href="/ask" aria-label="Ask the house" data-testid="ask-fab" className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-30 inline-flex items-center gap-1.5 rounded-full bg-walnut px-4 py-2.5 text-sm font-semibold text-white shadow-lg lg:hidden"><span aria-hidden>💬</span> Ask</Link>
+      )}
       {/* Phone: bottom bar with the request action in the middle */}
       <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-card pb-[env(safe-area-inset-bottom)] lg:hidden">
         <ul className="mx-auto grid max-w-lg grid-cols-5 items-end">

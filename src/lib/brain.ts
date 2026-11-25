@@ -1,5 +1,6 @@
 import { and, arrayContains, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import { MAX_BODY, MAX_TITLE, cleanText, escapeLike, normalizeTag, normalizeTags } from "./brain-shared";
 import type { GuideVisibility } from "./guide";
 
 export type NoteRow = Pick<typeof schema.brainNotes.$inferSelect, "id" | "title" | "body" | "tags" | "visibility" | "pinned" | "createdById" | "createdAt" | "updatedAt" | "archivedAt">;
@@ -8,40 +9,7 @@ export type NoteRow = Pick<typeof schema.brainNotes.$inferSelect, "id" | "title"
 const t = schema.brainNotes;
 export const NOTE_COLS = { id: t.id, title: t.title, body: t.body, tags: t.tags, visibility: t.visibility, pinned: t.pinned, createdById: t.createdById, createdAt: t.createdAt, updatedAt: t.updatedAt, archivedAt: t.archivedAt };
 
-export const MAX_BODY = 20_000;
-export const MAX_TITLE = 160;
-export const MAX_TAGS = 12;
-export const MAX_TAG_LEN = 32;
-
-export const VISIBILITY_LABEL: Record<GuideVisibility, string> = {
-  admins_only: "Only admins",
-  staying_guests: "Guests staying now",
-  everyone_signed_in: "Everyone signed in",
-};
-export const VISIBILITIES: GuideVisibility[] = ["admins_only", "staying_guests", "everyone_signed_in"];
-export const isVisibility = (v: unknown): v is GuideVisibility => typeof v === "string" && (VISIBILITIES as string[]).includes(v);
-
-/** Postgres text cannot hold a NUL byte; strip those and control characters (keeping tab/newline) from anything a person types. */
-export const cleanText = (s: unknown, max: number): string => String(s ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").slice(0, max);
-
-/** "#Wi-Fi Tips" -> "wi-fi-tips". Lower-case, no spaces, letters/digits/_-/. only, at most 32 characters. */
-export function normalizeTag(raw: string): string {
-  return cleanText(raw, 100).trim().replace(/^#+/, "").toLowerCase().replace(/\s+/g, "-").replace(/[^\p{L}\p{N}_\-/.]/gu, "").replace(/-{2,}/g, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, MAX_TAG_LEN);
-}
-/** Accepts an array or a comma/space separated string; unique, non-empty, at most 12. */
-export function normalizeTags(raw: string[] | string | null | undefined): string[] {
-  const list = Array.isArray(raw) ? raw : String(raw ?? "").split(/[,\n]+/);
-  const out: string[] = [];
-  for (const r of list) {
-    const tag = normalizeTag(r);
-    if (tag && !out.includes(tag)) out.push(tag);
-    if (out.length >= MAX_TAGS) break;
-  }
-  return out;
-}
-
-/** Escape LIKE wildcards so a person's text is only ever matched literally. */
-export const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+export { MAX_BODY, MAX_TITLE, MAX_TAGS, MAX_TAG_LEN, VISIBILITY_LABEL, VISIBILITIES, isVisibility, cleanText, normalizeTag, normalizeTags, escapeLike } from "./brain-shared";
 
 export interface NoteQuery {
   /** free text: Postgres websearch_to_tsquery, plus a literal (escaped) substring match so partial words still find things */
@@ -192,14 +160,7 @@ export async function noteCounts(): Promise<{ all: number; untagged: number; sha
 
 /* ---------------- tabs (saved filters, shared by every admin) ---------------- */
 
-export const BUILTIN_TABS = [
-  { id: "all", label: "All" },
-  { id: "untagged", label: "Untagged" },
-  { id: "shared", label: "Shared" },
-  { id: "pinned", label: "Pinned" },
-  { id: "archived", label: "Archived" },
-] as const;
-export type BuiltinTab = (typeof BUILTIN_TABS)[number]["id"];
+export { BUILTIN_TABS, type BuiltinTab } from "./brain-shared";
 
 export type SavedTab = typeof schema.brainTabs.$inferSelect;
 
