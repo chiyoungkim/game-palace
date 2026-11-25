@@ -22,6 +22,8 @@ export async function loadExposedNotes(viewer: Viewer, now: Date, opts: { q?: st
 }
 
 const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1);
+/** "Wi-Fi" and "wifi" are the same word to a person. */
+const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** Guide sections + notes this person may read that match a question. Used by the assistant's search_knowledge tool. */
 export async function searchKnowledge(viewer: Viewer, now: Date, query: string, limit = 5) {
@@ -29,8 +31,8 @@ export async function searchKnowledge(viewer: Viewer, now: Date, query: string, 
   const terms = [...new Set(words(q))];
   const sections = (await loadGuide(viewer, now))
     .map((s) => {
-      const title = s.title.toLowerCase(), body = s.body.toLowerCase();
-      const score = terms.reduce((n, w) => n + (title.includes(w) ? 3 : 0) + (body.includes(w) ? 1 : 0), 0);
+      const title = s.title.toLowerCase(), body = s.body.toLowerCase(), st = squash(s.title), sb = squash(s.body);
+      const score = terms.reduce((n, w) => n + (title.includes(w) || st.includes(w) ? 3 : 0) + (body.includes(w) || sb.includes(w) ? 1 : 0), 0);
       return { s, score };
     })
     .filter((x) => !terms.length || x.score > 0)

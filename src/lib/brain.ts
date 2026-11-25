@@ -72,7 +72,14 @@ export async function queryNotes(qy: NoteQuery): Promise<NoteRow[]> {
   if (q) {
     const tsq = sql`websearch_to_tsquery('english', ${q})`;
     const like = `%${escapeLike(q)}%`;
-    where.push(or(sql`${t.search} @@ ${tsq}`, sql`(coalesce(${t.title}, '') || ' ' || ${t.body} || ' ' || brain_tags_text(${t.tags})) ilike ${like}`));
+    const squashed = q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    const matches = [
+      sql`${t.search} @@ ${tsq}`,
+      sql`(coalesce(${t.title}, '') || ' ' || ${t.body} || ' ' || brain_tags_text(${t.tags})) ilike ${like}`,
+      // "wifi" finds "Wi-Fi", "doorcode" finds "door code"
+      ...(squashed.length >= 3 ? [sql`regexp_replace(lower(coalesce(${t.title}, '') || ' ' || ${t.body} || ' ' || brain_tags_text(${t.tags})), '[^[:alnum:]]+', '', 'g') like ${`%${escapeLike(squashed)}%`}`] : []),
+    ];
+    where.push(or(...matches));
     rank = sql`ts_rank(${t.search}, ${tsq})`;
   }
   const tags = normalizeTags(qy.tags ?? []);

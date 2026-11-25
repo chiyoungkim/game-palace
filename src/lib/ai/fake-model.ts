@@ -60,6 +60,14 @@ export function fakeModel(now: () => Date = () => new Date()): ModelClient {
         const blocks: (TextBlock | ToolUseBlock)[] = [...(lead ? [{ type: "text" as const, text: lead }] : []), { type: "tool_use", id: id(), name, input }];
         return { content: blocks, stopReason: "tool_use", usage: USAGE };
       };
+      if (params.system[0]?.text.startsWith("You tag short personal notes")) {
+        const text = params.messages[0].content.map((b) => (b.type === "text" ? b.text : "")).join("");
+        const known = (/Existing tags: (.*)/.exec(text)?.[1] ?? "").split(",").map((t) => t.trim()).filter((t) => t && !t.startsWith("("));
+        const body = text.toLowerCase();
+        const hits = known.filter((t) => body.includes(t.replace(/-/g, " ")) || body.includes(t));
+        const fresh = /wi-?fi|password/.test(body) ? "wifi" : /grill|propane/.test(body) ? "grill" : "ideas";
+        return { content: [{ type: "text", text: JSON.stringify({ tags: [...hits.slice(0, 2), fresh] }) }], stopReason: "end_turn", usage: { ...USAGE, outputTokens: 20 } };
+      }
       const asked = lastRealUserText(params).toLowerCase();
       if (/\b(boom|explode)\b/.test(asked)) throw new Error("fake model exploded");
 
@@ -94,7 +102,7 @@ export function fakeModel(now: () => Date = () => new Date()): ModelClient {
         const arrive = nextWeekday(today, 5, 21), depart = new Date(arrive.getTime() + 2 * 86400_000);
         return call("request_stay", { arriveAt: `${iso(arrive)}T15:00`, departAt: `${iso(depart)}T11:00`, withPartner: false, notes: "Booked through the house assistant" }, "I can send that request for you. ");
       }
-      if (/game/.test(asked) && has("search_games")) return call("search_games", { players: 6 }, "Looking through the library… ");
+      if (/game/.test(asked) && has("find_games")) return call("find_games", { players: 6 }, "Looking through the library… ");
       if (/rsvp|\bevents?\b|game night/.test(asked) && has("upcoming_events")) return call("upcoming_events", {}, "Checking what's coming up… ");
       if (/\bpoints?\b|gpp/.test(asked) && has("my_points")) return call("my_points", {});
       if (/my stays?|my requests?|am i staying/.test(asked) && has("my_stays")) return call("my_stays", {});

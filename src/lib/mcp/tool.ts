@@ -9,6 +9,8 @@ export interface Ctx {
   userName: string;
   tz: string;
   now: Date;
+  /** set by the house assistant (the connector is always an admin) */
+  role?: "admin" | "visitor";
 }
 
 export interface Annotations { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }
