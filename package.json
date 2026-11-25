@@ -19,6 +19,7 @@
     "db:restore": "tsx scripts/restore.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
     "@date-fns/tz": "1.5.0",
     "@electric-sql/pglite": "0.5.13",
     "@modelcontextprotocol/sdk": "1.32.2",

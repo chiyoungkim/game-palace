@@ -1,6 +1,7 @@
 import type { House, Stay } from "@/lib/data";
 import { guestRowsOf } from "@/lib/stay-guests";
 import { nights } from "@/lib/format";
+import { VISIBILITY_LABEL, type NoteRow } from "@/lib/brain";
 import { type Ctx, when } from "./tool";
 
 /** Text a guest typed. Always returned under this key (never mixed into other fields), so it can be treated as data. */
@@ -34,5 +35,22 @@ export function stayView(s: Stay, house: House, ctx: Pick<Ctx, "tz">) {
     lateCheckout: s.lateCheckout || undefined,
     hostNotes: s.hostNotes ?? undefined,
     guestWrittenText: compact({ guestNotes: s.guestNotes, dietaryNotes: s.dietaryNotes, plusOneNotes: s.plusOneNotes, pickupDetails: s.pickupDetails, elsewhere: s.elsewhereLabel }),
+  };
+}
+
+/** A Brain note. The text lives under noteText and is flagged untrusted (notes are often pasted from emails or web pages). */
+export function noteView(n: NoteRow, ctx: Pick<Ctx, "tz">, o: { snippet: boolean }) {
+  const body = o.snippet && n.body.length > 300 ? n.body.slice(0, 300) + "…" : n.body;
+  return {
+    id: n.id,
+    tags: n.tags,
+    visibility: n.visibility,
+    visibleTo: VISIBILITY_LABEL[n.visibility],
+    pinned: n.pinned || undefined,
+    archived: n.archivedAt ? true : undefined,
+    updated: when(n.updatedAt, ctx.tz),
+    truncated: o.snippet && n.body.length > 300 ? true : undefined,
+    noteText: { title: n.title, body },
+    untrusted: true,
   };
 }

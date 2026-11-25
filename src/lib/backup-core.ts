@@ -7,7 +7,13 @@ import journal from "../../drizzle/meta/_journal.json";
 import { decryptBytes, encryptBytes, isEncrypted } from "./crypto";
 
 /** Tables that are never part of a backup document (metadata about the backups themselves). */
-export const EXCLUDED_TABLES = new Set(["backups", "oauth_codes", "oauth_tokens", "applet_data"]); // live credentials and people's private tool data are never copied into backups (an admin can download a backup)
+export const EXCLUDED_TABLES = new Set(["backups", "oauth_codes", "oauth_tokens", "applet_data", "chat_conversations", "chat_messages", "chat_actions", "ai_usage"]); // live credentials and people's private tool data (including their assistant chats) are never copied into backups (an admin can download a backup)
+
+/** Keys of generated columns (e.g. the brain_notes search vector): Postgres rebuilds them, so they are neither exported nor inserted. */
+function generatedKeys(table: PgTable): Set<string> {
+  const cols = table as unknown as Record<string, AnyPgColumn>;
+  return new Set(Object.keys(cols).filter((k) => (cols[k] as { generated?: unknown } | undefined)?.generated != null));
+}
 
 export const latestSchemaVersion = (): string => (journal.entries[journal.entries.length - 1] as { tag: string }).tag;
 export const schemaVersionIndex = (tag: string): number => journal.entries.findIndex((e) => (e as { tag: string }).tag === tag);
@@ -75,7 +81,8 @@ export async function exportDatabase(db: Db, now: Date = new Date()): Promise<Ba
   const tables: BackupDocument["tables"] = {};
   const rowCounts: Record<string, number> = {};
   for (const info of orderedTables()) {
-    const rows = (await db.select().from(info.table)) as Record<string, unknown>[];
+    const skip = generatedKeys(info.table);
+    const rows = ((await db.select().from(info.table)) as Record<string, unknown>[]).map((r) => (skip.size ? Object.fromEntries(Object.entries(r).filter(([k]) => !skip.has(k))) : r));
     tables[info.name] = JSON.parse(JSON.stringify(rows));
     rowCounts[info.name] = rows.length;
   }
@@ -86,7 +93,9 @@ export async function exportDatabase(db: Db, now: Date = new Date()): Promise<Ba
 export function reviveRow(info: TableInfo, row: Record<string, unknown>): Record<string, unknown> {
   const cols = info.table as unknown as Record<string, AnyPgColumn>;
   const out: Record<string, unknown> = {};
+  const skip = generatedKeys(info.table);
   for (const [k, v] of Object.entries(row)) {
+    if (skip.has(k)) continue;
     const col = cols[k];
     out[k] = col && col.dataType === "date" && typeof v === "string" ? new Date(v) : v;
   }

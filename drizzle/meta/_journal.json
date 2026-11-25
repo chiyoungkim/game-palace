@@ -155,6 +155,13 @@
       "when": 1795443913154,
       "tag": "0021_chore_dependencies_sync_log",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795643261540,
+      "tag": "0022_knowledge_base_assistant",
+      "breakpoints": true
     }
   ]
 }

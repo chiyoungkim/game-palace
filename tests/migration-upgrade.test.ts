@@ -738,7 +738,43 @@ describe("Chore dependencies + sync-log migration (0021) on a populated database
   }, 60000);
 });
 
-describe("migrations 0002-0021 are additive", () => {
+describe("Knowledge base + assistant migration (0022) on a populated database", () => {
+  it("keeps every row, adds empty new tables, and the generated search column works with its IMMUTABLE helper", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+    const client = new PGlite("memory://");
+    await client.waitReady;
+    const db = drizzle(client);
+    await migrate(db, { migrationsFolder: migrationsFolder(22) }); // production as of 0021
+    await client.exec(`
+      insert into settings (ics_token, house_name) values ('tok', 'My House');
+      insert into users (name, email, role) values ('Admin', 'a@example.com', 'admin'), ('Vis', 'v@example.com', 'visitor');
+      insert into house_guide_sections (title, body, visibility) values ('Wi-Fi', 'palace-guest', 'everyone_signed_in');
+      insert into stays (guest_id, arrive_at, depart_at, status) values (2, now(), now() + interval '2 days', 'approved');
+    `);
+    expect((await client.query("select to_regclass('public.brain_notes') as t")).rows[0]).toEqual({ t: null });
+    await migrate(db, { migrationsFolder: migrationsFolder() });
+    for (const t of ["settings", "house_guide_sections", "stays"]) expect((await client.query(`select * from ${t}`)).rows).toHaveLength(1);
+    expect((await client.query("select * from users")).rows).toHaveLength(2);
+    for (const t of ["brain_notes", "brain_tabs", "chat_conversations", "chat_messages", "chat_actions", "ai_usage"]) expect((await client.query(`select * from ${t}`)).rows).toHaveLength(0);
+    await client.exec(`insert into brain_notes (title, body, tags) values ('Wi-Fi', 'password on the fridge', '{house,wifi}'), ('Other', 'nothing here', '{}')`);
+    const hit = await client.query<{ title: string; vis: string }>("select title, visibility as vis from brain_notes where search @@ websearch_to_tsquery('english', $1)", ["fridge"]);
+    expect(hit.rows).toEqual([{ title: "Wi-Fi", vis: "admins_only" }]);
+    expect((await client.query("select title from brain_notes where search @@ websearch_to_tsquery('english', $1)", ["wifi"])).rows).toHaveLength(1); // tags are searchable
+    await client.exec("delete from users where id = 1"); // deleting the author keeps the note
+    expect((await client.query("select * from brain_notes")).rows).toHaveLength(2);
+    await client.close();
+  }, 60000);
+});
+
+describe("migrations 0002-0022 are additive", () => {
+  it("0022 only creates one helper function, one enum, tables, their keys and indexes", () => {
+    const sql = fs.readFileSync(path.join(root, "drizzle", "0022_knowledge_base_assistant.sql"), "utf8");
+    const stmts = sql.split("--> statement-breakpoint").map((x) => x.replace(/^--.*\n/gm, "").trim()).filter(Boolean);
+    expect(stmts.every((x) => /^(CREATE OR REPLACE FUNCTION brain_tags_text|CREATE TYPE "public"\."chat_action_status"|CREATE TABLE "(ai_usage|brain_notes|brain_tabs|chat_actions|chat_conversations|chat_messages)"|ALTER TABLE "(ai_usage|brain_notes|chat_actions|chat_conversations|chat_messages)" ADD CONSTRAINT|CREATE INDEX ")/.test(x))).toBe(true);
+    expect(sql).not.toMatch(/\b(DROP|TRUNCATE|DELETE FROM|RENAME)\b/i);
+  });
   it("0021 only creates one table, its keys and indexes, and adds nullable columns", () => {
     const sql = fs.readFileSync(path.join(root, "drizzle", "0021_chore_dependencies_sync_log.sql"), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((x) => x.trim()).filter(Boolean);
@@ -796,7 +832,7 @@ describe("migrations 0002-0021 are additive", () => {
     expect(stmts.filter((x) => /^ALTER TABLE/.test(x)).every((x) => /ADD COLUMN/.test(x))).toBe(true);
     expect(stmts[stmts.length - 1]).toBe('UPDATE "games" SET "bgg_sync" = true WHERE "bgg_id" IS NOT NULL;');
   });
-  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql", "0019_tally_integration.sql", "0020_applet_data.sql", "0021_chore_dependencies_sync_log.sql"])("%s contains no destructive statements", (file) => {
+  it.each(["0002_giant_valkyrie.sql", "0003_chores.sql", "0004_external_rooms.sql", "0005_guest_portal.sql", "0006_kitchen_notes_expansions.sql", "0007_app_errors.sql", "0008_backups.sql", "0009_polls.sql", "0010_calendar_sync.sql", "0011_decimal_complexity.sql", "0012_bgg_refresh_locks.sql", "0013_spaces_checklists.sql", "0014_gpp_preview.sql", "0015_open_signup.sql", "0016_multi_guest_stays.sql", "0017_auto_complete_chores.sql", "0018_mcp_connector.sql", "0019_tally_integration.sql", "0020_applet_data.sql", "0021_chore_dependencies_sync_log.sql", "0022_knowledge_base_assistant.sql"])("%s contains no destructive statements", (file) => {
     const sql = fs.readFileSync(path.join(root, "drizzle", file), "utf8");
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|TYPE)|DELETE\s+FROM|TRUNCATE/i);
   });

@@ -17,7 +17,8 @@ import { guestRows, normalizeGuests, writeStayGuests, type GuestInput } from "@/
 import { syncCleaning } from "@/lib/sync";
 import { dayKey, parseLocalInput } from "@/lib/time";
 import { DATE_HINT, parseInstant, ToolError, when, writeTool, type Ctx } from "./tool";
-import { stayView } from "./views";
+import { createNote } from "@/lib/brain";
+import { noteView, stayView } from "./views";
 
 const weekField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-MM-dd").optional().describe("Any day in the week (yyyy-MM-dd); weeks start on Monday. Defaults to this week.");
 const weekOf = (raw: string | undefined, ctx: Ctx) => (raw ? mondayOf(raw) : currentWeekStart(ctx.now, ctx.tz));
@@ -325,6 +326,26 @@ export const writeTools = [
         bggId: bgg?.bggId ?? null, yearPublished: bgg?.year ?? null, isExpansion: !!bgg?.isExpansion && !!parent, parentGameId: parent?.id ?? null, bggSync: !!bgg, tags: [],
       }).returning({ id: schema.games.id });
       return { added: true, game: { id: row.id, name }, bggLookup: lookup, filledFromBgg: !!bgg };
+    },
+  }),
+  writeTool({
+    name: "add_note",
+    title: "Add a Brain note",
+    description: "Save a quick note to the admins' Brain. Visibility defaults to admins_only (never shown to guests); only pick staying_guests or everyone_signed_in when the person explicitly asks for guests to see it. Tags are lower-cased; reuse tags that already exist (see search_notes) where you can.",
+    input: {
+      title: z.string().max(160).optional(),
+      body: z.string().min(1).max(20000),
+      tags: z.array(z.string().max(40)).max(12).default([]),
+      visibility: z.enum(["admins_only", "staying_guests", "everyone_signed_in"]).default("admins_only"),
+    },
+    async run(a, ctx) {
+      let note;
+      try {
+        note = await createNote({ title: a.title, body: a.body, tags: a.tags, visibility: a.visibility }, ctx.userId);
+      } catch (e) {
+        throw new ToolError(e instanceof Error ? e.message : "Could not save the note.");
+      }
+      return { created: true, note: noteView(note, ctx, { snippet: true }), warnings: note.visibility === "admins_only" ? [] : [{ code: "SHARED_WITH_GUESTS", severity: "warn", message: `This note is visible to ${note.visibility === "staying_guests" ? "guests while they are staying" : "everyone signed in"}.` }] };
     },
   }),
 ];

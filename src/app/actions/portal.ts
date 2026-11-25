@@ -5,16 +5,15 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
-import { resolveGameTarget } from "@/lib/expansions-data";
-import { requireUser, type SessionUser } from "@/lib/authz";
-import type { AvOptions } from "@/lib/availability";
-import { ensureSettings, loadHouse, partySizeOf } from "@/lib/data";
+import { requireUser } from "@/lib/authz";
+import { ensureSettings } from "@/lib/data";
 import { checkbox, idField, localDate, localDateTime, optInt, parseForm, reqStr, type ActionState } from "@/lib/forms";
 import { notifyAdmins, notifyUser, CATEGORY_LABEL, type NotifyCategory } from "@/lib/notify";
 import { RATE_LIMIT_MESSAGE, allowCreate } from "@/lib/ratelimit";
-import { requestHeadsUp, validateRequestWindow } from "@/lib/requests";
-import { normalizeGuests, writeStayGuests, type GuestInput } from "@/lib/stay-guests";
+import { validateRequestWindow } from "@/lib/requests";
+import { writeStayGuests } from "@/lib/stay-guests";
 import { parseLocalInput } from "@/lib/time";
+import { buildStayValues, computeHeadsUp, setRsvp, submitGameRequest, submitStayRequest, type StayRequestInput } from "@/lib/visitor-requests";
 
 const refresh = () => revalidatePath("/", "layout");
 const MAX_TEXT = 2000;
@@ -44,85 +43,13 @@ const requestForm = z.object({
   guestNotes: text,
 });
 
-/** "12" for a one-off event, "12@2026-11-06T00:00:00.000Z" for an occurrence. */
-function parseEventRef(v: string | undefined): { eventId: number; start: Date | null } | null {
-  if (!v) return null;
-  const [idPart, startPart] = v.split("@");
-  const eventId = Number(idPart);
-  if (!Number.isInteger(eventId) || eventId <= 0) return null;
-  const d = startPart ? new Date(startPart) : null;
-  return { eventId, start: d && !Number.isNaN(d.getTime()) ? d : null };
-}
-
-async function buildStayValues(user: SessionUser, d: z.output<typeof requestForm>, fd: FormData): Promise<{ error: string } | { values: Record<string, unknown>; people: GuestInput[] }> {
-  const settings = await ensureSettings();
-  const tz = settings.timezone;
-  const arriveAt = parseLocalInput(d.arriveAt, tz);
-  const departAt = parseLocalInput(d.departAt, tz);
-  const bad = validateRequestWindow(arriveAt, departAt, new Date(), { maxNights: settings.maxRequestNights, maxAheadDays: settings.maxRequestAheadDays });
-  if (bad) return { error: bad };
-  const db = await getDb();
-  const me = (await db.select().from(schema.users).where(eq(schema.users.id, user.id)))[0];
-  let partnerGuestId: number | null = null;
-  if (d.withPartner) {
-    if (!me?.partnerUserId) return { error: "No partner is linked to your profile yet. Ask the hosts to link them, or leave this unticked." };
-    partnerGuestId = me.partnerUserId;
-  }
-  // who's coming: me, my linked partner, other members I pick (accounts only), and extra names
-  const wanted = fd.getAll("guestUserId").map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0 && n !== user.id && n !== partnerGuestId);
-  const members = wanted.length ? await db.select({ id: schema.users.id }).from(schema.users).where(and(inArray(schema.users.id, wanted), eq(schema.users.disabled, false))) : [];
-  const people = normalizeGuests([
-    { userId: user.id },
-    ...(partnerGuestId ? [{ userId: partnerGuestId }] : []),
-    ...members.map((m) => ({ userId: m.id })),
-    ...fd.getAll("guestName").map((v) => ({ name: String(v) })),
-  ]);
-  let preferredRoomId: number | null = null;
-  let staysElsewhere = false;
-  if (d.placeMode === "room") {
-    if (!settings.guestsCanChooseRoom) return { error: "The hosts pick the room for you." };
-    const room = d.preferredRoomId ? (await db.select().from(schema.rooms).where(eq(schema.rooms.id, d.preferredRoomId)))[0] : undefined;
-    if (!room || room.kind !== "house" || !room.active) return { error: "Choose one of the house rooms." };
-    preferredRoomId = room.id;
-  } else if (d.placeMode === "elsewhere") {
-    if (!d.elsewhereLabel) return { error: "Tell us where you are staying (for example “Mia's place”)." };
-    staysElsewhere = true;
-  }
-  const ref = parseEventRef(d.event);
-  let eventId: number | null = null;
-  let eventOccurrenceStart: Date | null = null;
-  if (ref) {
-    const ev = (await db.select().from(schema.events).where(eq(schema.events.id, ref.eventId)))[0];
-    if (!ev || ev.status !== "confirmed" || ev.visibility !== "public") return { error: "That event isn't available to attach." };
-    eventId = ev.id;
-    eventOccurrenceStart = ref.start;
-  }
+/** The form fields -> the plain request the domain function takes (lib/visitor-requests.ts, shared with the assistant). */
+function stayInput(d: z.output<typeof requestForm>, fd: FormData): StayRequestInput {
   return {
-    people,
-    values: {
-      guestId: user.id,
-      partnerGuestId,
-      roomId: null,
-      preferredRoomId,
-      staysElsewhere,
-      elsewhereLabel: staysElsewhere ? d.elsewhereLabel : null,
-      elsewhereAddress: staysElsewhere ? d.elsewhereAddress : null,
-      arriveAt,
-      departAt,
-      visibility: d.visibility,
-      bringingDog: d.bringingDog,
-      dogCount: d.bringingDog ? Math.min(Math.max(d.dogCount ?? 1, 1), 5) : 0,
-      eventId,
-      eventOccurrenceStart,
-      pickupNeeded: d.pickupNeeded,
-      pickupDetails: d.pickupNeeded ? d.pickupDetails : null,
-      earlyCheckin: d.earlyCheckin,
-      lateCheckout: d.lateCheckout,
-      dietaryNotes: d.dietaryNotes,
-      plusOneNotes: d.plusOneNotes,
-      guestNotes: d.guestNotes,
-      updatedAt: new Date(),
-    },
+    arriveAt: d.arriveAt, departAt: d.departAt, withPartner: d.withPartner, placeMode: d.placeMode, preferredRoomId: d.preferredRoomId, elsewhereLabel: d.elsewhereLabel, elsewhereAddress: d.elsewhereAddress,
+    bringingDog: d.bringingDog, dogCount: d.dogCount, pickupNeeded: d.pickupNeeded, pickupDetails: d.pickupDetails, earlyCheckin: d.earlyCheckin, lateCheckout: d.lateCheckout, dietaryNotes: d.dietaryNotes,
+    plusOneNotes: d.plusOneNotes, event: d.event, visibility: d.visibility, guestNotes: d.guestNotes,
+    guestUserIds: fd.getAll("guestUserId").map((v) => Number(v)), guestNames: fd.getAll("guestName").map((v) => String(v)),
   };
 }
 
@@ -130,18 +57,10 @@ export async function requestStay(_prev: ActionState, fd: FormData): Promise<Act
   const user = await requireUser();
   const parsed = parseForm(requestForm, fd);
   if (!parsed.ok) return { error: parsed.error };
-  const built = await buildStayValues(user, parsed.data, fd);
-  if ("error" in built) return { error: built.error };
-  if (!(await allowCreate(user.id, "stay_request"))) return { error: RATE_LIMIT_MESSAGE };
-  const db = await getDb();
-  const [row] = await db
-    .insert(schema.stays)
-    .values({ ...(built.values as object), status: "requested", source: "guest" } as typeof schema.stays.$inferInsert)
-    .returning({ id: schema.stays.id });
-  await writeStayGuests(row.id, built.people, user.id);
-  await notifyAdmins({ kind: "request", category: "requests", title: `${user.name.split(/\s+/)[0]} requested a stay${built.people.length > 1 ? ` (${built.people.length} people)` : ""}`, body: "Open the inbox to review warnings and assign a room.", href: `/requests?id=stay-${row.id}`, dedupeKey: `request:stay:${row.id}` });
+  const res = await submitStayRequest(user, stayInput(parsed.data, fd));
+  if ("error" in res) return { error: res.error };
   refresh();
-  redirect(`/my-stays/${row.id}`);
+  redirect(`/my-stays/${res.id}`);
 }
 
 /** Edit your own pending request (not yet approved). */
@@ -153,7 +72,7 @@ export async function updateMyRequest(_prev: ActionState, fd: FormData): Promise
   const stay = parsed.data.id ? (await db.select().from(schema.stays).where(eq(schema.stays.id, parsed.data.id)))[0] : undefined;
   if (!stay || stay.guestId !== user.id) return { error: "Request not found." };
   if (stay.status !== "requested") return { error: "Only pending requests can be edited. Ask for a change instead." };
-  const built = await buildStayValues(user, parsed.data, fd);
+  const built = await buildStayValues(user, stayInput(parsed.data, fd));
   if ("error" in built) return { error: built.error };
   await db.update(schema.stays).set(built.values as Partial<typeof schema.stays.$inferInsert>).where(eq(schema.stays.id, stay.id));
   await writeStayGuests(stay.id, built.people, user.id);
@@ -176,25 +95,7 @@ export async function withdrawRequest(fd: FormData) {
 /** Live, privacy-safe heads-ups for the request form. Returns text only (no names). */
 export async function headsUp(arriveAt: string, departAt: string, bringingDog: boolean): Promise<string[]> {
   await requireUser();
-  const house = await loadHouse();
-  const tz = house.settings.timezone;
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(arriveAt) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(departAt)) return [];
-  const a = parseLocalInput(arriveAt, tz);
-  const b = parseLocalInput(departAt, tz);
-  if (b <= a) return [];
-  const approved = house.stays.filter((s) => s.status === "approved");
-  const av = avOptions(house, approved);
-  const dogStays = approved.filter((s) => s.bringingDog && !(s.roomId && house.roomById.get(s.roomId)?.kind === "external"));
-  return requestHeadsUp({ arriveAt: a, departAt: b, tz, bringingDog, av, dogStays });
-}
-
-function avOptions(house: Awaited<ReturnType<typeof loadHouse>>, approved: Awaited<ReturnType<typeof loadHouse>>["stays"]): AvOptions {
-  return {
-    stays: approved.map((s) => ({ arriveAt: s.arriveAt, departAt: s.departAt, partySize: partySizeOf(s), roomId: s.roomId, external: s.roomId != null && house.roomById.get(s.roomId)?.kind === "external" })),
-    blocks: house.availability,
-    maxOccupancy: house.settings.maxOccupancy,
-    houseRoomIds: house.rooms.filter((r) => r.kind === "house" && r.active).map((r) => r.id),
-  };
+  return computeHeadsUp(arriveAt, departAt, bringingDog);
 }
 
 /* ---------------- change requests ---------------- */
@@ -296,12 +197,7 @@ export async function rsvpEvent(fd: FormData) {
   const user = await requireUser();
   const parsed = parseForm(z.object({ eventId: idField.refine((v) => v != null), occurrenceStart: z.string().datetime(), rsvp: z.enum(["yes", "maybe", "no", "clear"]) }), fd);
   if (!parsed.ok) return;
-  const db = await getDb();
-  const ev = (await db.select().from(schema.events).where(eq(schema.events.id, parsed.data.eventId as number)))[0];
-  if (!ev || ev.status !== "confirmed" || ev.visibility !== "public") return;
-  const start = new Date(parsed.data.occurrenceStart);
-  await db.delete(schema.eventRsvps).where(and(eq(schema.eventRsvps.eventId, ev.id), eq(schema.eventRsvps.userId, user.id), eq(schema.eventRsvps.occurrenceStart, start)));
-  if (parsed.data.rsvp !== "clear") await db.insert(schema.eventRsvps).values({ eventId: ev.id, userId: user.id, occurrenceStart: start, rsvp: parsed.data.rsvp });
+  await setRsvp(user.id, parsed.data.eventId as number, new Date(parsed.data.occurrenceStart), parsed.data.rsvp);
   refresh();
 }
 
@@ -350,25 +246,10 @@ export async function requestGame(_prev: ActionState, fd: FormData): Promise<Act
   const parsed = parseForm(gameForm, fd);
   if (!parsed.ok) return { error: parsed.error };
   const d = parsed.data;
-  const db = await getDb();
-  const target = await resolveGameTarget(d.gameId as number, fd.getAll("expansionIds").map(Number).filter((n) => Number.isInteger(n) && n > 0));
-  if (!target) return { error: "Game not found." };
-  const game = (await db.select().from(schema.games).where(eq(schema.games.id, target.gameId)))[0];
-  if (!game) return { error: "Game not found." };
-  let forDate = d.forDate;
-  let stayId: number | null = null;
-  if (d.stayId) {
-    const stay = (await db.select().from(schema.stays).where(eq(schema.stays.id, d.stayId)))[0];
-    if (!stay || !hasGuest(stay, user.id)) return { error: "That isn't one of your stays." };
-    stayId = stay.id;
-  }
-  if (d.kind === "reserve" && !forDate) return { error: "Choose a date to reserve the game for." };
-  if (d.kind === "suggest") forDate = null;
-  if (!(await allowCreate(user.id, "game_request"))) return { error: RATE_LIMIT_MESSAGE };
-  const [row] = await db.insert(schema.gameRequests).values({ gameId: game.id, expansionIds: target.expansionIds, requestedById: user.id, kind: d.kind, stayId, forDate, note: d.note, status: "pending" }).returning({ id: schema.gameRequests.id });
-  await notifyAdmins({ kind: "game", category: "requests", title: `${user.name.split(/\s+/)[0]} ${d.kind === "reserve" ? "wants to reserve" : "suggests"} ${game.name}`, href: `/requests?id=game-${row.id}`, dedupeKey: `request:game:${row.id}` });
+  const res = await submitGameRequest(user, { gameId: d.gameId as number, kind: d.kind, forDate: d.forDate, stayId: d.stayId, note: d.note, expansionIds: fd.getAll("expansionIds").map(Number) });
+  if ("error" in res) return { error: res.error };
   refresh();
-  return { ok: true, message: d.kind === "reserve" ? "Reservation requested." : "Suggestion sent." };
+  return { ok: true, message: res.message };
 }
 
 export async function cancelGameRequest(fd: FormData) {

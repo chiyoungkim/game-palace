@@ -4,7 +4,7 @@ import { getDb, schema } from "@/db";
 import type { SessionUser } from "./authz";
 import { monthAvailability, type AvOptions, type DayStatus } from "./availability";
 import { loadHouse, partySizeOf, type House } from "./data";
-import { canSeeGuideSection } from "./guide";
+import { allowedVisibilities, canSeeGuideSection, type GuideVisibility } from "./guide";
 import { expandEvents, type EventOccurrence } from "./occurrences";
 import { countdownDays, googleCalendarLink, othersAround, publicStaysBetween, reservedDates, rsvpSummary, stayBucket, type Around, type PRoomLabel, type ReservedDate, type RsvpSummary } from "./portal";
 import { buildMyStays, type MyStay } from "./visitor";
@@ -139,15 +139,26 @@ export interface GuideItem {
   visibility: string;
 }
 
-export async function loadGuide(viewer: Viewer, now: Date): Promise<GuideItem[]> {
+/** The stays + house room ids that decide who counts as "staying" (shared by the guide, the hosts' notes and the assistant). */
+async function stayingContext() {
   const db = await getDb();
-  const [sections, stays, rooms] = await Promise.all([
-    db.select().from(schema.houseGuideSections).orderBy(asc(schema.houseGuideSections.sortOrder), asc(schema.houseGuideSections.id)),
+  const [stays, rooms] = await Promise.all([
     db.select().from(schema.stays).then((r) => attachGuests(r)),
     db.select().from(schema.rooms).where(ne(schema.rooms.kind, "space")).then((r) => r as import("@/lib/data").Room[]),
   ]);
-  const houseIds = new Set(rooms.filter((r) => r.kind === "house").map((r) => r.id));
-  return sections.filter((s) => canSeeGuideSection(viewer, s, stays, houseIds, now)).map((s) => ({ id: s.id, title: s.title, body: s.body, visibility: s.visibility }));
+  return { stays, houseIds: new Set(rooms.filter((r) => r.kind === "house").map((r) => r.id)) };
+}
+
+/** Which visibilities this person may read right now (allowedVisibilities: the one shared rule). */
+export async function loadAllowedVisibilities(viewer: Viewer, now: Date): Promise<GuideVisibility[]> {
+  const { stays, houseIds } = await stayingContext();
+  return allowedVisibilities(viewer, stays, houseIds, now);
+}
+
+export async function loadGuide(viewer: Viewer, now: Date): Promise<GuideItem[]> {
+  const db = await getDb();
+  const [sections, ctx] = await Promise.all([db.select().from(schema.houseGuideSections).orderBy(asc(schema.houseGuideSections.sortOrder), asc(schema.houseGuideSections.id)), stayingContext()]);
+  return sections.filter((s) => canSeeGuideSection(viewer, s, ctx.stays, ctx.houseIds, now)).map((s) => ({ id: s.id, title: s.title, body: s.body, visibility: s.visibility }));
 }
 
 export interface CommentView {

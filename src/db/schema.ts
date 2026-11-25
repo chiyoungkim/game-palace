@@ -13,8 +13,11 @@ import {
   primaryKey,
   index,
   unique,
+  bigint,
+  uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 /** numeric(3,2) that reads back as a JS number (1.00-5.00). */
 const complexity = customType<{ data: number; driverData: string }>({
@@ -870,4 +873,115 @@ export const appletData = pgTable(
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [unique("applet_data_uq").on(t.appletId, t.userId, t.key), index("applet_data_user_idx").on(t.userId, t.appletId)],
+);
+
+/* ---------------- Brain (admin notes) and the house assistant ---------------- */
+
+/** tsvector column type (read back as text; never selected by the app, only matched against). */
+const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
+
+/**
+ * Quick-capture notes for the admins ("braindump"). `visibility` reuses the house-guide enum and means the same thing:
+ * admins_only (default, never shown to a visitor), staying_guests, everyone_signed_in.
+ * `search` is generated (title weight A, body B, tags C) and indexed with GIN; brain_tags_text() is an IMMUTABLE wrapper
+ * (array_to_string alone is only STABLE, which Postgres refuses inside a generated column).
+ */
+export const brainNotes = pgTable(
+  "brain_notes",
+  {
+    id: serial("id").primaryKey(),
+    title: text("title"),
+    body: text("body").notNull(),
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    visibility: guideVisibility("visibility").notNull().default("admins_only"),
+    pinned: boolean("pinned").notNull().default(false),
+    createdById: integer("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    archivedAt: ts("archived_at"),
+    search: tsvector("search").generatedAlwaysAs(
+      sql`setweight(to_tsvector('english', coalesce(title, '')), 'A') || setweight(to_tsvector('english', coalesce(body, '')), 'B') || setweight(to_tsvector('english', brain_tags_text(tags)), 'C')`,
+    ),
+  },
+  (t) => [index("brain_notes_search_idx").using("gin", t.search), index("brain_notes_updated_idx").on(t.updatedAt)],
+);
+
+/** Saved filters on /brain, shared by every admin. */
+export const brainTabs = pgTable("brain_tabs", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  query: text("query").notNull().default(""),
+  tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+  visibility: guideVisibility("visibility"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const chatActionStatus = pgEnum("chat_action_status", ["pending", "executed", "declined", "expired", "failed"]);
+
+export const chatConversations = pgTable(
+  "chat_conversations",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default("New chat"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("chat_conversations_user_idx").on(t.userId, t.updatedAt)],
+);
+
+/** One Anthropic message per row: `content` is the array of content blocks exactly as the API takes them. */
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id").notNull().references(() => chatConversations.id, { onDelete: "cascade" }),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    content: jsonb("content").$type<unknown[]>().notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("chat_messages_conv_idx").on(t.conversationId, t.id)],
+);
+
+/**
+ * A write the assistant proposed. Nothing runs until the person confirms; this table is also the audit trail
+ * of what the assistant changed (shown to admins).
+ */
+export const chatActions = pgTable(
+  "chat_actions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: integer("conversation_id").notNull().references(() => chatConversations.id, { onDelete: "cascade" }),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    toolUseId: text("tool_use_id").notNull(),
+    tool: text("tool").notNull(),
+    args: jsonb("args").$type<Record<string, unknown>>().notNull(),
+    summary: text("summary").notNull(),
+    status: chatActionStatus("status").notNull().default("pending"),
+    result: jsonb("result").$type<unknown>(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    decidedAt: ts("decided_at"),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("chat_actions_conv_idx").on(t.conversationId, t.status), index("chat_actions_created_idx").on(t.createdAt)],
+);
+
+/** Every model call, with its cost in millionths of a US dollar. Summed per calendar month for the budget. */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    feature: text("feature").$type<"chat" | "autotag">().notNull(),
+    conversationId: integer("conversation_id").references(() => chatConversations.id, { onDelete: "set null" }),
+    model: text("model").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("ai_usage_created_idx").on(t.createdAt)],
 );
