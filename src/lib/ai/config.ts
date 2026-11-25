@@ -31,10 +31,10 @@ export function aiConfig(env: Record<string, string | undefined> = process.env):
     model: env.AI_MODEL?.trim() || DEFAULT_MODEL,
     budgetUsd: num(env.AI_MONTHLY_BUDGET_USD, DEFAULT_BUDGET_USD),
     prices: {
-      input: num(env.AI_PRICE_INPUT_PER_MTOK, DEFAULT_PRICES.input),
-      output: num(env.AI_PRICE_OUTPUT_PER_MTOK, DEFAULT_PRICES.output),
-      cacheWrite: num(env.AI_PRICE_CACHE_WRITE_PER_MTOK, DEFAULT_PRICES.cacheWrite),
-      cacheRead: num(env.AI_PRICE_CACHE_READ_PER_MTOK, DEFAULT_PRICES.cacheRead),
+      input: num(env.AI_PRICE_INPUT ?? env.AI_PRICE_INPUT_PER_MTOK, DEFAULT_PRICES.input),
+      output: num(env.AI_PRICE_OUTPUT ?? env.AI_PRICE_OUTPUT_PER_MTOK, DEFAULT_PRICES.output),
+      cacheWrite: num(env.AI_PRICE_CACHE_WRITE ?? env.AI_PRICE_CACHE_WRITE_PER_MTOK, DEFAULT_PRICES.cacheWrite),
+      cacheRead: num(env.AI_PRICE_CACHE_READ ?? env.AI_PRICE_CACHE_READ_PER_MTOK, DEFAULT_PRICES.cacheRead),
     },
   };
 }

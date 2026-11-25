@@ -54,6 +54,11 @@ Stop the dev server before running migrate/seed (PGlite allows one process at a 
 | `CRON_SECRET` | production | Random string. Vercel sends it as `Authorization: Bearer ...` to `/api/cron/daily`; the route refuses anything else. Without it the daily job simply never runs |
 | `TALLY_LINK_SECRET` | optional | Shared secret (32+ random characters) for the Tally link. Put the same value in Tally as `GAME_PALACE_LINK_SECRET`. Unset = the Tally integration is off and its endpoints answer 404 |
 | `TALLY_BASE_URL` | optional | Where Tally lives. Default `https://tally.chiyoung.kim` |
+| `ANTHROPIC_API_KEY` | optional | Turns on "Ask the house" (/ask) and auto-tag suggestions in Brain. Unset = both are hidden from guests; admins see "Add ANTHROPIC_API_KEY in Vercel to turn this on" |
+| `AI_MODEL` | optional | Model used by the assistant. Default `claude-haiku-5-5` |
+| `AI_MONTHLY_BUDGET_USD` | optional | Hard monthly spend cap in US dollars. Default `10`. When it is reached the assistant says it is out of juice until next month |
+| `AI_PRICE_INPUT` / `AI_PRICE_OUTPUT` / `AI_PRICE_CACHE_WRITE` / `AI_PRICE_CACHE_READ` | optional | Dollars per million tokens used to work out spend. Defaults `0.10` / `0.50` / `0.125` / `0.01`. A single call with more than 100,000 prompt tokens is charged 5x. Check these against Anthropic's current price list for your model |
+| `AI_FAKE_MODEL` | dev only | `1` = a scripted fake model for tests and demos. Works only when `NODE_ENV` is not `production` and never on Vercel |
 
 ## Who can sign in (roles)
 
@@ -274,6 +279,16 @@ The app includes an MCP server, so an admin can ask Claude things like "who is s
 **Revoke**: Settings, Claude connector, **Revoke** next to the app. The same page shows the last 50 things Claude did. You can also remove the connector in Claude.
 
 **Honest caveat**: this was built to the MCP authorization spec (OAuth 2.1 with PKCE, dynamic client registration, protected-resource metadata) and tested end to end with the official MCP SDK client against the route handlers in automated tests. It has not been tested against the real Claude connector round trip, because that needs the deployed https URL. If Connect fails, check that `APP_URL` is exactly the address Claude reaches.
+
+## Brain and "Ask the house"
+
+**Brain** (`/brain`, admins only) is a notebook. Type a note, press Ctrl/Cmd+Enter to save (Ctrl/Cmd+M jumps to the box; some browsers keep Cmd+M for themselves, so click the box if it does not respond). Tags, search (words, "exact phrase", -exclude), tabs (All, Untagged, Shared, Pinned, Archived plus saved tabs shared by all admins), pin, archive, delete, and bulk actions.
+
+Each note says who can read it: **Only admins** (default), **Guests staying now** (people with an approved stay in a house room, from approval until a day after they leave) or **Everyone signed in**. Notes that are not "Only admins" appear on the guest House guide under "From the hosts". Only-admins notes are never shown to guests, in the assistant, in the MCP connector or in any API. Use "Preview as" to check what a guest sees.
+
+**Ask the house** (`/ask`, everyone signed in) is a chat assistant. Guests get a small set of tools that do exactly what the guest pages do (their stays, availability, events, games, house guide and exposed notes, their points; request a stay, RSVP, request a game). Admins also get every MCP tool plus note search. The assistant never changes anything without a Confirm tap (a pending change expires after 15 minutes). Limits: 8 tool steps per answer, 1024 output tokens, 4000 characters per message, 30 messages an hour per guest and 120 per admin. Chats are private to the person, are not included in backups, and AI spend is shown to admins on /brain and /ask.
+
+Auto-tag ("Suggest tags", and the optional "auto-tag on save" switch) uses the same key and counts toward the same monthly budget.
 
 ## Tally link (split costs after a trip)
 
