@@ -56,7 +56,7 @@ export function BrainCapture({ tags, aiOn }: { tags: TagCount[]; aiOn: boolean }
   };
 
   return (
-    <section className="card p-3 sm:p-4" aria-label="Quick capture" data-testid="brain-capture">
+    <section className="card p-3 sm:p-4" aria-label="Quick capture" data-testid="brain-capture" onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } }}>
       {showTitle && <input className="input mb-2" placeholder="Title (optional)" value={title} maxLength={160} onChange={(e) => setTitle(e.target.value)} aria-label="Title" data-testid="capture-title" />}
       <textarea
         ref={box}
@@ -68,7 +68,6 @@ export function BrainCapture({ tags, aiOn }: { tags: TagCount[]; aiOn: boolean }
         className="input min-h-24 resize-y"
         data-testid="capture-body"
         onChange={(e) => setBody(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } }}
       />
       <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-start">
         <TagInput value={picked} onChange={setPicked} suggestions={tags} placeholder="Tags (optional)" />

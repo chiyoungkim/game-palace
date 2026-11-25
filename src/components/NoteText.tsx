@@ -10,7 +10,7 @@ export function NoteText({ text, className = "" }: { text: string; className?: s
       {text.split("\n").map((line, i, all) => (
         <span key={i}>
           {linkify(line).map((p, j) =>
-            p.t === "link" ? <a key={j} href={p.href} target="_blank" rel="noreferrer noopener nofollow ugc" className="link break-all">{p.v}</a> : <span key={j}>{p.v}</span>,
+            p.t === "link" ? <a key={j} href={p.href} target="_blank" rel="noreferrer noopener nofollow ugc" className="link [overflow-wrap:anywhere]">{p.v}</a> : <span key={j}>{p.v}</span>,
           )}
           {i < all.length - 1 ? "\n" : null}
         </span>

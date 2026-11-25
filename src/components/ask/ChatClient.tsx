@@ -165,7 +165,7 @@ export function ChatClient({ role, previewing, starters, initialConversations, p
   );
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-11rem)] min-h-[26rem] max-w-5xl gap-4 lg:h-[calc(100dvh-7rem)]" data-testid="ask-page">
+    <div className="mx-auto flex h-[calc(100dvh-15rem)] min-h-[24rem] max-w-5xl gap-4 lg:h-[calc(100dvh-11rem)]" data-testid="ask-page">
       <aside className="card hidden w-60 shrink-0 p-3 lg:block">{list}</aside>
       {drawer && (
         <div className="fixed inset-0 z-50 lg:hidden" onClick={() => setDrawer(false)}>
@@ -202,7 +202,7 @@ export function ChatClient({ role, previewing, starters, initialConversations, p
                   : p.type === "tool" ? <p key={i} className="text-xs text-muted" data-testid="tool-chip">🔎 {p.label ?? "Looking something up"}</p>
                   : <ConfirmCard key={i} card={p.action} busy={busy} onDecide={decide} />,
                 )}
-                {m.role === "assistant" && role === "admin" && !busy && m.parts.some((p) => p.type === "text") && (
+                {m.role === "assistant" && role === "admin" && !busy && m.parts.some((p) => p.type === "text") && !m.parts.some((p) => p.type === "confirm" && p.action.status === "pending") && (
                   <div className="pt-1">
                     <button type="button" className="text-xs font-medium text-brand hover:underline disabled:text-muted" disabled={saved[m.key]} data-testid="save-as-note" onClick={async () => {
                       const body = m.parts.filter((p): p is Extract<Part, { type: "text" }> => p.type === "text").map((p) => p.text).join("\n\n");
